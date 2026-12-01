@@ -10,7 +10,6 @@ import {
   Plus,
   Refresh,
   Tickets,
-  TrendCharts,
 } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { computed, onMounted, ref, toRaw, watch } from 'vue'
@@ -31,6 +30,7 @@ import BugDialog from '@/components/business/bug-dialog.vue'
 import BugDetailDialog from '@/components/business/bug-detail-dialog.vue'
 import BugViewDialog from '@/components/business/bug-view-dialog.vue'
 import BoardDeadline from '@/components/business/board/board-deadline.vue'
+import BoardDeadlineText from '@/components/business/board/board-deadline-text.vue'
 import IssueDialog from '@/components/business/issue-dialog.vue'
 import IssueDetailDialog from '@/components/business/issue-detail-dialog.vue'
 import BoardRequirementBindDialog from '@/components/business/board/board-requirement-bind-dialog.vue'
@@ -46,9 +46,11 @@ import {
   collectCompletedItemKeys,
   countHiddenCompletedItems,
   filterHiddenCompletedItems,
+  formatHours,
   isSwimlaneInactive,
   type BoardStatus,
 } from '@/shared/board'
+import { calculateBoardDeadlines } from '@/shared/deadline'
 import { useProjectContext } from '@/shared/use-project-context'
 import { useAuthStore } from '@/stores/auth'
 
@@ -99,12 +101,7 @@ const sprint = computed(() => board.value?.sprint || null)
 const totals = computed(() => {
   return calculateBoardTotals(swimlanes.value, sprint.value)
 })
-const sprintMilestones = computed(() => [
-  { label: '创建', value: sprint.value?.start_date || '未设置' },
-  { label: '研发', value: sprint.value?.development_deadline || '还未评估' },
-  { label: '测试', value: sprint.value?.testing_deadline || '未设置' },
-  { label: '结束', value: sprint.value?.end_date || '未设置' },
-])
+const deadlines = computed(() => sprint.value ? calculateBoardDeadlines(sprint.value, totals.value.peakHours) : null)
 
 function laneId(lane: Swimlane) {
   return boardLaneId(lane)
@@ -455,7 +452,7 @@ watch(
         </el-button>
       </EmptyState>
 
-      <template v-else-if="sprint">
+      <template v-else-if="sprint && deadlines">
         <section class="mb-[17px]">
           <div class="flex items-start justify-between gap-6 max-[980px]:flex-col">
             <div class="min-w-0">
@@ -505,34 +502,6 @@ watch(
                   </template>
                 </el-dropdown>
               </div>
-              <div
-                data-testid="board-summary"
-                class="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm font-medium text-[var(--pc-text-secondary)]"
-              >
-                <span data-testid="board-sprint-milestones" class="inline-flex flex-wrap items-center gap-x-1.5 gap-y-1">
-                  <el-icon class="text-[var(--pc-action)]"><Calendar /></el-icon>
-                  <span v-for="(milestone, index) in sprintMilestones" :key="milestone.label" class="whitespace-nowrap">
-                    <span v-if="index" aria-hidden="true" class="mr-1.5 text-[var(--pc-text-muted)]">→</span>
-                    {{ milestone.label }}：{{ milestone.value }}
-                  </span>
-                </span>
-                <span class="inline-flex items-center gap-1.5 whitespace-nowrap">
-                  <el-icon class="text-[var(--pc-action)]"><CollectionTag /></el-icon>
-                  {{ swimlanes.length }} 泳道
-                </span>
-                <span class="inline-flex items-center gap-1.5 whitespace-nowrap">
-                  <el-icon class="text-[var(--pc-action)]"><List /></el-icon>
-                  {{ totals.items }} 工作项
-                </span>
-                <span class="inline-flex items-center gap-1.5 whitespace-nowrap">
-                  <el-icon class="text-[var(--pc-action)]"><TrendCharts /></el-icon>
-                  {{ totals.progress }}% 完成
-                </span>
-                <span class="inline-flex items-center gap-1.5 whitespace-nowrap">
-                  <el-icon class="text-[var(--pc-action)]"><Clock /></el-icon>
-                  {{ Number(totals.hours).toFixed(1).replace(/\.0$/, '') }}h 工时
-                </span>
-              </div>
             </div>
 
             <div class="flex shrink-0 flex-wrap items-center justify-end gap-2 max-[980px]:w-full max-[980px]:justify-start">
@@ -571,28 +540,47 @@ watch(
             </div>
           </div>
 
+          <div
+            data-testid="board-summary"
+            class="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm font-medium text-[var(--pc-text-secondary)]"
+          >
+            <span class="inline-flex items-center gap-1.5 whitespace-nowrap">
+              <el-icon><CollectionTag /></el-icon>{{ swimlanes.length }} 泳道
+            </span>
+            <span class="inline-flex items-center gap-1.5 whitespace-nowrap">
+              <el-icon><List /></el-icon>{{ totals.items }} 工作项
+            </span>
+            <span data-testid="board-progress" class="inline-flex items-center gap-1.5 whitespace-nowrap">
+              <el-progress
+                type="circle" :percentage="totals.progress" :width="18" :stroke-width="3" :show-text="false"
+                color="var(--pc-action)" aria-label="工作完成率"
+              />
+              工作完成 {{ totals.progress }}%
+            </span>
+            <span class="inline-flex items-center gap-1.5 whitespace-nowrap">
+              <el-icon><Clock /></el-icon>{{ formatHours(totals.hours) }}h 工时
+            </span>
+            <span class="inline-flex items-center gap-1.5 whitespace-nowrap">
+              <el-icon><Calendar /></el-icon>创建 {{ sprint.start_date || '未设置' }}
+            </span>
+            <BoardDeadlineText v-if="deadlines.testing" :text="`测试截止 ${deadlines.testing.date}（${deadlines.testing.label}）`" :risk="deadlines.testing.risk" />
+            <span v-else>测试截止 未设置</span>
+          </div>
+
           <div class="mt-2.5">
             <BoardDeadline
-              :start-date="sprint.start_date"
-              :end-date="sprint.end_date"
-              :development-deadline="sprint.development_deadline"
-              :testing-deadline="sprint.testing_deadline"
-              :status="sprint.status"
+              :deadlines="deadlines"
               :remaining-estimates="totals.remainingEstimateByAssignee"
               :bug-count="totals.activeBugCount"
             />
-            <div v-if="totals.overdueTaskCounts.development || totals.overdueTaskCounts.testing" class="mt-2 flex flex-wrap gap-2" data-testid="board-overdue-task-counts">
-              <el-tag v-if="totals.overdueTaskCounts.development" type="danger">
-                研发超期未完成：{{ totals.overdueTaskCounts.development }} 项
-              </el-tag>
-              <el-tag v-if="totals.overdueTaskCounts.testing" type="danger">
-                测试超期未完成：{{ totals.overdueTaskCounts.testing }} 项
-              </el-tag>
+            <div v-if="totals.overdueTaskCounts.development || totals.overdueTaskCounts.testing" class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-[var(--pc-text-secondary)]" data-testid="board-overdue-task-counts">
+              <span v-if="totals.overdueTaskCounts.development">
+                研发超期未完成：<strong class="font-semibold text-[var(--pc-danger)]">{{ totals.overdueTaskCounts.development }}</strong> 项
+              </span>
+              <span v-if="totals.overdueTaskCounts.testing">
+                测试超期未完成：<strong class="font-semibold text-[var(--pc-danger)]">{{ totals.overdueTaskCounts.testing }}</strong> 项
+              </span>
             </div>
-          </div>
-
-          <div class="mt-4 flex items-center" data-testid="board-progress">
-            <el-progress :percentage="totals.progress" :stroke-width="8" class="w-full" />
           </div>
         </section>
 
@@ -601,7 +589,7 @@ watch(
             v-for="lane in swimlanes"
             :key="laneId(lane)"
             :data-testid="`board-swimlane-${laneId(lane)}`"
-            class="board-swimlane rounded-[var(--pc-radius-card)] border border-[var(--pc-border-soft)] bg-[var(--pc-surface)] px-3 py-1.5"
+            class="board-swimlane min-w-0 rounded-[var(--pc-radius-card)] border border-[var(--pc-border-soft)] bg-[var(--pc-surface)] px-3 py-1.5"
           >
             <header class="flex min-h-8 items-center justify-between gap-3 px-1">
               <button

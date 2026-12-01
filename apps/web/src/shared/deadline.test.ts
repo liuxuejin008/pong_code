@@ -1,11 +1,32 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { calculateSprintDeadline, getBeijingToday } from './deadline'
+import { calculateBoardDeadlines, calculateSprintDeadline, getBeijingToday } from './deadline'
 
 const baseInput = {
   startDate: '2026-08-01',
   endDate: '2026-08-14',
   status: 'active',
 } as const
+
+describe('看板各截止日期的独立风险', () => {
+  const sprint = { start_date: '2026-08-01', end_date: '2026-08-20', development_deadline: '2026-08-12', testing_deadline: '2026-08-14', status: 'active' } as const
+
+  it('研发刚好满负荷、测试排不下时，各自标记且迭代仍正常', () => {
+    const deadlines = calculateBoardDeadlines(sprint, { iteration: 25, development: 12, testing: 25 }, '2026-08-10')
+    expect(deadlines).toMatchObject({
+      iteration: { risk: 'normal' }, development: { risk: 'risk' }, testing: { risk: 'overdue' }, highestRisk: 'overdue',
+    })
+  })
+
+  it('过期仍有未完成项时即使工时为零也标红，已做完或已关闭时清除风险', () => {
+    const hours = { iteration: 0, development: null, testing: 0 }
+    expect(calculateBoardDeadlines(sprint, hours, '2026-08-21')).toMatchObject({
+      iteration: { risk: 'overdue' }, development: { risk: 'normal' }, testing: { risk: 'overdue' },
+    })
+    expect(calculateBoardDeadlines({ ...sprint, status: 'closed' }, hours, '2026-08-21')).toMatchObject({
+      iteration: { risk: 'normal' }, testing: { risk: 'normal', label: '已结束 7 天' }, highestRisk: 'normal',
+    })
+  })
+})
 
 describe('迭代截止倒计时', () => {
   it('剩余 8 天及以上使用常规提示', () => {

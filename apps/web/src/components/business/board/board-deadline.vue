@@ -1,115 +1,107 @@
 <script setup lang="ts">
-import { Clock } from '@element-plus/icons-vue'
 import { computed } from 'vue'
 import { formatHours } from '@/shared/board'
-import { calculateSprintDeadline, calculateWorkloadRisk, type DeadlineTone } from '@/shared/deadline'
+import { calculateWorkloadRisk, riskDisplay, type BoardDeadlines, type WorkloadEstimate } from '@/shared/deadline'
+import BoardDeadlineText from './board-deadline-text.vue'
+import BoardRiskTag from './board-risk-tag.vue'
 
 const props = defineProps<{
-  startDate: string | null
-  endDate: string | null
-  developmentDeadline?: string | null
-  testingDeadline?: string | null
-  status: 'open' | 'active' | 'closed'
-  remainingEstimates?: Array<{ name: string, hours: number }>
+  deadlines: BoardDeadlines
+  remainingEstimates?: WorkloadEstimate[]
   bugCount?: number
-  /** 仅供测试注入固定日期；业务代码使用北京时间的当天。 */
-  today?: string
 }>()
 
-const iterationDeadline = computed(() => calculateSprintDeadline(
-  {
-    startDate: props.startDate,
-    endDate: props.endDate,
-    status: props.status,
-  },
-  props.today,
-))
-const deadline = computed(() => props.developmentDeadline
-  ? calculateSprintDeadline({ endDate: props.developmentDeadline, status: props.status }, props.today)
-  : iterationDeadline.value)
-const testingDeadline = computed(() => calculateSprintDeadline({
-  endDate: props.testingDeadline,
-  status: 'active',
-}, props.today))
-const testingLabel = computed(() => props.testingDeadline
-  ? `${props.testingDeadline}（${testingDeadline.value.label}）`
-  : testingDeadline.value.label)
-
-const toneColors: Record<DeadlineTone, string> = {
-  action: 'var(--pc-action)',
-  warning: 'var(--pc-warning)',
-  danger: 'var(--pc-danger)',
-  success: 'var(--pc-success)',
-  muted: 'var(--pc-text-muted)',
-}
-
-const workloadRisk = computed(() => calculateWorkloadRisk(
-  props.remainingEstimates || [],
-  deadline.value.remainingDays,
-  props.status,
-))
-const tone = computed(() => {
-  if (workloadRisk.value.overdue.length)
-    return 'danger' as const
-  if (workloadRisk.value.risk.length)
-    return 'warning' as const
-  if (deadline.value.tone === 'muted')
-    return 'muted' as const
-  return props.status === 'closed' ? 'success' as const : 'action' as const
+const iteration = computed(() => props.deadlines.iteration)
+const development = computed(() => props.deadlines.development)
+const iterationLabel = computed(() => {
+  const { remainingDays, label } = iteration.value
+  if (props.deadlines.status !== 'closed' && remainingDays !== null && remainingDays > 0)
+    return `距迭代结束 ${remainingDays} 天`
+  return `迭代${label}`
 })
-const toneColor = computed(() => toneColors[tone.value])
-function estimatesLabel(estimates: Array<{ name: string, hours: number }>) {
-  return estimates.map(({ name, hours }) => `${name}：${formatHours(hours)}h`).join('，')
-}
-const riskLabel = computed(() => {
-  const labels: string[] = []
-  if (workloadRisk.value.risk.length)
-    labels.push(`有风险：${estimatesLabel(workloadRisk.value.risk)}`)
-  if (workloadRisk.value.overdue.length)
-    labels.push(`逾期：${estimatesLabel(workloadRisk.value.overdue)}`)
-  return labels.join('，')
+const members = computed(() => {
+  const deadline = development.value ?? iteration.value
+  // 同一截止日下，每人的剩余产能相同，工时降序也就是逾期、有风险、正常的顺序。
+  return (props.remainingEstimates ?? [])
+    .map(({ name, hours }) => ({ name, hours, risk: calculateWorkloadRisk(hours, deadline.remainingDays, props.deadlines.status) }))
+    .sort((a, b) => b.hours - a.hours)
 })
-const remainingHoursLabel = computed(() => {
-  const estimates = props.remainingEstimates || []
-  if (riskLabel.value)
-    return `（${riskLabel.value}，缺陷数量：${props.bugCount || 0}）`
-  const estimateLabel = estimates.length
-    ? estimatesLabel(estimates)
-    : '0h'
-  return `（预估剩余人员工时 ${estimateLabel}，缺陷数量：${props.bugCount || 0}）`
-})
-const displayLabel = computed(() => `${props.developmentDeadline ? '研发截止' : '迭代结束（研发截止未设置）'}：${deadline.value.label}${remainingHoursLabel.value}`)
-const progressLabel = computed(() => `迭代时间进度 ${iterationDeadline.value.percent}%，${iterationDeadline.value.label}`)
+const totalHours = computed(() => formatHours(members.value.reduce((sum, member) => sum + member.hours, 0)))
+const assigneeCount = computed(() => members.value.filter(member => member.name !== '未分配').length)
+const compact = computed(() => members.value.length <= 4)
+const timeRingColor = computed(() => iteration.value.tone === 'success'
+  ? 'var(--pc-success)'
+  : riskDisplay[props.deadlines.highestRisk].color)
 </script>
 
 <template>
-  <div
-    data-testid="board-deadline"
-    class="flex flex-wrap items-center gap-x-3 gap-y-2"
-  >
-    <span
-      class="inline-flex items-center gap-1.5 text-[13px] leading-none font-medium"
-      :style="{ color: toneColor }"
-    >
-      <el-icon :size="15"><Clock /></el-icon>
-      {{ displayLabel }}
-    </span>
-    <span class="text-[13px] text-[var(--pc-text-secondary)]">测试截止：{{ testingLabel }}</span>
-
+  <div data-testid="board-deadline" class="@container">
     <div
-      v-if="iterationDeadline.showProgress"
-      class="h-1.5 min-w-[180px] max-w-[520px] flex-1 overflow-hidden rounded-full bg-[var(--pc-border-soft)]"
-      role="progressbar"
-      aria-label="迭代截止倒计时"
-      aria-valuemin="0"
-      aria-valuemax="100"
-      :aria-valuenow="iterationDeadline.percent ?? 0"
-      :aria-valuetext="progressLabel"
+      class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 rounded-[var(--pc-radius-card)] border border-[color-mix(in_srgb,var(--pc-action)_16%,var(--pc-surface))] bg-[color-mix(in_srgb,var(--pc-action)_5%,var(--pc-surface))] px-3.5 py-2.5 text-sm"
+      :class="{ '@min-[60rem]:grid-cols-[auto_minmax(0,1fr)_auto]': compact }"
     >
       <div
-        class="h-full rounded-full transition-[width] duration-[160ms] ease-out"
-        :style="{ width: `${iterationDeadline.percent ?? 0}%`, backgroundColor: toneColors[iterationDeadline.tone] }"
-      />
+        class="col-start-1 row-start-1 flex min-w-0 flex-col items-start gap-y-1"
+        :class="{ '@min-[40rem]:flex-row @min-[40rem]:flex-wrap @min-[40rem]:items-center @min-[40rem]:gap-x-4': !compact }"
+      >
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <strong class="font-semibold">
+            <BoardDeadlineText :text="iterationLabel" :risk="iteration.risk" />
+          </strong>
+          <span
+            v-if="iteration.percent !== null"
+            class="inline-flex items-center gap-1.5 whitespace-nowrap text-xs text-[var(--pc-text-secondary)]"
+          >
+            <el-progress
+              type="circle" :percentage="iteration.percent" :width="18" :stroke-width="3" :show-text="false"
+              :color="timeRingColor"
+              aria-label="迭代时间进度" :aria-valuetext="`时间已过 ${iteration.percent}%，${iteration.label}`"
+            />
+            <span>时间已过 <span :style="{ color: deadlines.highestRisk === 'normal' ? undefined : timeRingColor }">{{ iteration.percent }}%</span></span>
+          </span>
+        </div>
+        <div class="flex flex-wrap gap-x-2 text-xs text-[var(--pc-text-secondary)]">
+          <span v-if="iteration.date">
+            迭代结束 <span class="whitespace-nowrap" :style="{ color: iteration.risk === 'normal' ? undefined : riskDisplay[iteration.risk].color }">{{ iteration.date }}</span>
+          </span>
+          <BoardDeadlineText v-if="development" :text="`研发截止 ${development.date}（${development.label}）`" :risk="development.risk" />
+          <span v-else>研发截止未设置</span>
+        </div>
+      </div>
+
+      <div
+        class="col-span-full row-start-2 min-w-0 border-t border-[var(--pc-border)] pt-2"
+        :class="{ '@min-[60rem]:col-span-1 @min-[60rem]:col-start-2 @min-[60rem]:row-start-1 @min-[60rem]:border-t-0 @min-[60rem]:border-l @min-[60rem]:pt-0 @min-[60rem]:pl-4': compact }"
+      >
+        <div class="flex flex-wrap items-baseline gap-x-2">
+          <strong class="font-semibold">{{ development ? '研发预估剩余人员工时' : '预估剩余人员工时' }}</strong>
+          <span class="text-xs text-[var(--pc-text-secondary)]">
+            <template v-if="assigneeCount">{{ assigneeCount }} 人 · </template>合计 {{ totalHours }}h
+          </span>
+        </div>
+        <ul
+          v-if="members.length"
+          aria-label="成员剩余工时"
+          class="mt-1.5 grid list-none grid-cols-1 gap-x-3 gap-y-1.5 p-0 @min-[18rem]:grid-cols-2 @min-[36rem]:grid-cols-3 @min-[48rem]:grid-cols-4"
+        >
+          <li
+            v-for="member in members" :key="member.name"
+            class="flex min-w-0 items-baseline gap-1.5"
+            :data-risk="member.risk"
+          >
+            <span class="min-w-0 wrap-anywhere text-[var(--pc-text)]">{{ member.name }}</span>
+            <strong class="shrink-0 whitespace-nowrap font-semibold tabular-nums" :style="{ color: riskDisplay[member.risk].color }">{{ formatHours(member.hours) }}h</strong>
+            <BoardRiskTag :risk="member.risk" />
+          </li>
+        </ul>
+      </div>
+
+      <span
+        class="col-start-2 row-start-1 inline-flex items-baseline gap-1.5 whitespace-nowrap font-medium"
+        :class="{ '@min-[60rem]:col-start-3 @min-[60rem]:border-l @min-[60rem]:border-[var(--pc-border)] @min-[60rem]:pl-4': compact }"
+      >
+        缺陷 <strong class="text-[var(--pc-action)] tabular-nums">{{ bugCount ?? 0 }}</strong>
+      </span>
     </div>
   </div>
 </template>
