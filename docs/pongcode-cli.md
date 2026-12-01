@@ -428,6 +428,17 @@ pongcode task move 10 doing
 pongcode task move 10 done
 ```
 
+### 登记任务工时
+
+使用 `task list` 中的数字任务 ID，`--hours` 必填，单位为小时，支持正小数。`--description` 和 `--date` 可省略。
+
+```bash
+pongcode task worklog add 10 --hours 1.5 --description "完成接口联调"
+pongcode task worklog add 10 --hours 0.5 --date 2026-11-30 --description "补登回归测试"
+```
+
+不传 `--date` 时，由服务端按北京时间归属：11:00 前记入前一天，11:00 起记入当天。成功后会显示记录 ID、实际归属日期、本次和累计工时；也可用 `pongcode task show 10` 查看累计已用工时。登记不会修改预估工时或任务状态。如果服务端未确认登记结果，请先到网页任务详情核对，避免重复登记。
+
 ### 删除任务
 
 交互确认后删除：
