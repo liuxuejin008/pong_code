@@ -1,3 +1,5 @@
+import type { Sprint } from '@/api/types'
+
 export type DeadlineTone = 'action' | 'warning' | 'danger' | 'success' | 'muted'
 
 export interface SprintDeadlineInput {
@@ -19,27 +21,53 @@ export interface WorkloadEstimate {
   hours: number
 }
 
-export interface WorkloadRisk {
-  risk: WorkloadEstimate[]
-  overdue: WorkloadEstimate[]
-}
+export const riskDisplay = {
+  normal: { label: '', color: 'var(--pc-action)' },
+  risk: { label: '有风险', color: 'var(--pc-warning)' },
+  overdue: { label: '逾期', color: 'var(--pc-danger)' },
+} as const
+export type WorkloadRisk = keyof typeof riskDisplay
+export type DeadlinePeakHours = Record<'iteration' | 'development' | 'testing', number | null>
 
 /** 一天按 6 小时计算每人的迭代剩余产能。 */
 export const DAILY_CAPACITY_HOURS = 6
 
 export function calculateWorkloadRisk(
-  estimates: WorkloadEstimate[],
+  hours: number,
   remainingDays: number | null,
   status: SprintDeadlineInput['status'],
 ): WorkloadRisk {
-  if (status === 'closed' || remainingDays === null)
-    return { risk: [], overdue: [] }
+  if (status === 'closed' || remainingDays === null || hours <= 0)
+    return 'normal'
 
   const capacity = Math.max(remainingDays, 0) * DAILY_CAPACITY_HOURS
-  const risk = estimates.filter(({ hours }) => hours > 0 && hours === capacity)
-  const overdue = estimates.filter(({ hours }) => hours > capacity)
-  return { risk, overdue }
+  if (hours > capacity)
+    return 'overdue'
+  return hours === capacity ? 'risk' : 'normal'
 }
+
+export function calculateBoardDeadlines(
+  sprint: Pick<Sprint, 'start_date' | 'end_date' | 'development_deadline' | 'testing_deadline' | 'status'>,
+  peakHours: DeadlinePeakHours,
+  today = getBeijingToday(),
+) {
+  function milestone(date: string | null, hours: number | null, calendarStatus = sprint.status, startDate?: string | null) {
+    const deadline = calculateSprintDeadline({ startDate, endDate: date, status: calendarStatus }, today)
+    const days = deadline.remainingDays
+    const unfinishedPastDeadline = sprint.status !== 'closed' && days !== null && days < 0 && hours !== null
+    const risk = unfinishedPastDeadline ? 'overdue' : calculateWorkloadRisk(hours ?? 0, days, sprint.status)
+    return { ...deadline, date, risk }
+  }
+  const iteration = milestone(sprint.end_date, peakHours.iteration, sprint.status, sprint.start_date)
+  const development = sprint.development_deadline ? milestone(sprint.development_deadline, peakHours.development) : null
+  // 测试截止一直按日历倒数；迭代关闭后，所有工时风险都会解除。
+  const testing = sprint.testing_deadline ? milestone(sprint.testing_deadline, peakHours.testing, 'active') : null
+  const risks = [iteration.risk, development?.risk, testing?.risk]
+  const highestRisk = risks.includes('overdue') ? 'overdue' : risks.includes('risk') ? 'risk' : 'normal'
+  return { status: sprint.status, iteration, development, testing, highestRisk } as const
+}
+
+export type BoardDeadlines = ReturnType<typeof calculateBoardDeadlines>
 
 const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
 const DAY_MS = 24 * 60 * 60 * 1000

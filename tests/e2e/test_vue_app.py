@@ -350,10 +350,14 @@ class VueAppE2ETestCase(unittest.TestCase):
             f"{project['id']}/board?sprint={sprint['id']}"
         )
         self.page.goto(board_url)
-        milestones = self.page.get_by_test_id("board-sprint-milestones")
-        expect(milestones).to_have_text(
-            re.compile(rf"^\s*创建：{sprint['start_date']}\s*→\s*研发：还未评估\s*→\s*测试：未设置\s*→\s*结束：{sprint['end_date']}\s*$")
-        )
+        summary = self.page.get_by_test_id("board-summary")
+        deadline = self.page.get_by_test_id("board-deadline")
+        expect(summary).to_contain_text(f"创建 {sprint['start_date']}")
+        expect(summary).to_contain_text("测试截止 未设置")
+        expect(deadline).to_contain_text(f"迭代结束 {sprint['end_date']}")
+        expect(deadline).to_contain_text("研发截止未设置")
+        expect(summary.get_by_role("progressbar", name="工作完成率")).to_have_attribute("aria-valuenow", "0")
+        expect(deadline.get_by_role("progressbar", name="迭代时间进度")).to_be_visible()
 
         development = (date.fromisoformat(sprint['start_date']) + timedelta(days=5)).isoformat()
         testing = (date.fromisoformat(sprint['start_date']) + timedelta(days=10)).isoformat()
@@ -361,9 +365,12 @@ class VueAppE2ETestCase(unittest.TestCase):
             "development_deadline": development, "testing_deadline": testing,
         })
         self.page.get_by_test_id("board-refresh-button").click()
-        expect(milestones).to_have_text(
-            re.compile(rf"^\s*创建：{sprint['start_date']}\s*→\s*研发：{development}\s*→\s*测试：{testing}\s*→\s*结束：{sprint['end_date']}\s*$")
-        )
+        expect(deadline).to_contain_text(f"研发截止 {development}（")
+        expect(summary).to_contain_text(f"测试截止 {testing}（")
+        self._api("put", f"/api/sprints/{sprint['id']}", {"status": "closed"})
+        self.page.get_by_test_id("board-refresh-button").click()
+        expect(deadline).to_contain_text("迭代已截止")
+        expect(summary).to_contain_text(f"测试截止 {testing}（距离结束剩余")
 
     def test_board_task_types_and_deadline_reminders(self):
         organization, _, project, sprint = self._create_project_fixture()
@@ -383,6 +390,7 @@ class VueAppE2ETestCase(unittest.TestCase):
             })
         self.page.goto(board_url)
         counts = self.page.get_by_test_id("board-overdue-task-counts")
+        expect(self.page.get_by_test_id("board-deadline")).to_be_visible()
         expect(counts).to_have_count(0)
 
         def card_for(title):
@@ -417,7 +425,7 @@ class VueAppE2ETestCase(unittest.TestCase):
         expect(counts).to_contain_text("研发超期未完成：1 项")
         expect(counts).to_contain_text("测试超期未完成：1 项")
         deadline = self.page.get_by_test_id("board-deadline")
-        expect(deadline).not_to_contain_text("逾期：")
+        expect(deadline.locator('li[data-risk="overdue"]')).to_have_count(0)
 
         development_card = card_for("开发导出功能")
         development_card.get_by_test_id("board-item-move-button").click()
@@ -454,8 +462,9 @@ class VueAppE2ETestCase(unittest.TestCase):
 
         self._api("put", sprint_url, {"development_deadline": None})
         self.page.get_by_test_id("board-refresh-button").click()
-        expect(deadline).to_contain_text("迭代结束（研发截止未设置）")
-        expect(deadline).to_contain_text(f"{self.username}：10h")
+        expect(deadline).to_contain_text("研发截止未设置")
+        member = deadline.get_by_role("listitem").filter(has_text=self.username)
+        expect(member).to_contain_text("10h")
         expect(development_card).not_to_contain_text("研发后创建")
 
     def test_board_rejects_unconfirmed_task_type_update(self):

@@ -86,6 +86,7 @@ describe('看板共享规则', () => {
       activeBugCount: 0,
       overdueTaskIds: new Set(),
       overdueTaskCounts: { development: 0, testing: 0 },
+      peakHours: { iteration: 0, development: null, testing: null },
       progress: 50,
     })
   })
@@ -128,6 +129,7 @@ describe('看板共享规则', () => {
     expect(testingDueToday.overdueTaskCounts).toEqual({ development: 2, testing: 0 })
     expect(testingDueToday.remainingEstimateByAssignee).toEqual([{ name: 'A', hours: 6 }])
     expect(testingDueToday.activeBugCount).toBe(1)
+    expect(testingDueToday.peakHours).toEqual({ iteration: 34, development: 6, testing: 8 })
     expect(calculateBoardTotals(lanes, sprint, '2026-08-12').overdueTaskCounts).toEqual({ development: 2, testing: 1 })
     expect(calculateBoardTotals(lanes, { ...sprint, status: 'closed' }, '2026-08-12').overdueTaskIds.size).toBe(0)
     expect(calculateBoardTotals(lanes, { ...sprint, development_deadline: null }, '2026-08-12').remainingEstimateByAssignee)

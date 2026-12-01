@@ -1,5 +1,5 @@
 import type { BoardItem, Bug, Sprint, Swimlane } from '@/api/types'
-import { getBeijingToday } from './deadline'
+import { getBeijingToday, type DeadlinePeakHours } from './deadline'
 
 export type BoardStatus = 'todo' | 'doing' | 'done'
 
@@ -89,31 +89,43 @@ export function calculateBoardTotals(
   const items: BoardItem[] = swimlanes.flatMap(lane => [...lane.todo, ...lane.doing, ...lane.done])
   const activeItems: BoardItem[] = swimlanes.flatMap(lane => [...lane.todo, ...lane.doing])
   const done = swimlanes.reduce((sum, lane) => sum + lane.done.length, 0)
-  const remainingEstimateByAssignee = new Map<string, number>()
+  const remainingHours = {
+    iteration: new Map<string, number>(),
+    development: new Map<string, number>(),
+    testing: new Map<string, number>(),
+  }
+  // null 表示没有未完成项，0 表示仍有未完成项但没有剩余预估工时。
+  const peakHours: DeadlinePeakHours = { iteration: null, development: null, testing: null }
+  function addHours(scope: keyof typeof remainingHours, assignee: string, hours: number) {
+    const estimates = remainingHours[scope]
+    const total = Number(((estimates.get(assignee) ?? 0) + hours).toFixed(1))
+    estimates.set(assignee, total)
+    peakHours[scope] = Math.max(peakHours[scope] ?? 0, total)
+  }
   const overdueTaskIds = new Set<number>()
   const overdueTaskCounts = { development: 0, testing: 0 }
   let activeBugCount = 0
 
   for (const item of activeItems) {
+    const assignee = item.assignee_name || '未分配'
+    const remaining = Math.max(Number(item.time_estimate || 0) - Number(item.time_spent || 0), 0)
+    addHours('iteration', assignee, remaining)
     if (item.item_type === 'bug')
       activeBugCount += 1
-    if (item.item_type === 'task' && sprint?.status !== 'closed') {
+    if (item.item_type === 'task') {
       const type = item.task_type
       if (type === 'development' || type === 'testing') {
+        addHours(type, assignee, remaining)
         const deadline = type === 'development' ? sprint?.development_deadline : sprint?.testing_deadline
-        if (deadline && today > deadline) {
+        if (sprint?.status !== 'closed' && deadline && today > deadline) {
           overdueTaskIds.add(item.id)
           overdueTaskCounts[type] += 1
         }
       }
     }
-    if (sprint?.development_deadline && (item.item_type !== 'task' || item.task_type !== 'development'))
-      continue
-    const assignee = item.assignee_name || '未分配'
-    const remaining = Math.max(Number(item.time_estimate || 0) - Number(item.time_spent || 0), 0)
-    remainingEstimateByAssignee.set(assignee, Number(((remainingEstimateByAssignee.get(assignee) || 0) + remaining).toFixed(1)))
   }
 
+  const remainingEstimateByAssignee = sprint?.development_deadline ? remainingHours.development : remainingHours.iteration
   return {
     items: items.length,
     done,
@@ -124,6 +136,7 @@ export function calculateBoardTotals(
       .map(([name, hours]) => ({ name, hours }))
       .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)),
     activeBugCount,
+    peakHours,
     overdueTaskIds,
     overdueTaskCounts,
     progress: items.length ? Math.round(done / items.length * 100) : 0,
