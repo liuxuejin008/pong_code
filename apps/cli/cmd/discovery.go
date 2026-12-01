@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/liuxuejin008/pong_code/apps/cli/internal/api"
 	"github.com/spf13/cobra"
@@ -78,7 +80,7 @@ func addDiscoveryCommands(root *cobra.Command) {
 
 	sprintCmd := &cobra.Command{
 		Use:   "sprint",
-		Short: "查看迭代",
+		Short: "查看和创建迭代",
 	}
 	listSprints := &cobra.Command{
 		Use:   "list",
@@ -107,7 +109,7 @@ func addDiscoveryCommands(root *cobra.Command) {
 		},
 	}
 	listSprints.Flags().Int64P("project-id", "p", 0, "项目 ID")
-	sprintCmd.AddCommand(listSprints)
+	sprintCmd.AddCommand(listSprints, newSprintCreateCommand())
 
 	boardCmd := &cobra.Command{
 		Use:   "board",
@@ -136,6 +138,77 @@ func addDiscoveryCommands(root *cobra.Command) {
 	boardCmd.AddCommand(showBoard)
 
 	root.AddCommand(orgCmd, projectCmd, sprintCmd, boardCmd)
+}
+
+func newSprintCreateCommand() *cobra.Command {
+	create := &cobra.Command{
+		Use:   "create",
+		Short: "创建项目迭代",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			runtime, err := newRuntime(cmd, true)
+			if err != nil {
+				return err
+			}
+			projectID, _ := cmd.Flags().GetInt64("project-id")
+			if projectID == 0 {
+				projectID = runtime.config.ProjectID
+			}
+			if projectID <= 0 {
+				return errors.New("请通过 --project-id 或 context use 指定有效项目")
+			}
+			name, _ := cmd.Flags().GetString("name")
+			name = strings.TrimSpace(name)
+			if name == "" {
+				return errors.New("必须通过 --name 输入迭代名称")
+			}
+			body := map[string]string{"name": name}
+			for _, field := range []struct {
+				flag, key string
+				required  bool
+			}{
+				{"start-date", "start_date", true},
+				{"end-date", "end_date", true},
+				{"development-deadline", "development_deadline", false},
+				{"testing-deadline", "testing_deadline", false},
+			} {
+				if !field.required && !cmd.Flags().Changed(field.flag) {
+					continue
+				}
+				value, _ := cmd.Flags().GetString(field.flag)
+				if _, err := time.Parse(time.DateOnly, value); err != nil {
+					return fmt.Errorf("--%s 必须使用有效的 YYYY-MM-DD 日期", field.flag)
+				}
+				body[field.key] = value
+			}
+			if body["start_date"] > body["end_date"] {
+				return errors.New("开始日期不能晚于结束日期")
+			}
+			if testing := body["testing_deadline"]; testing != "" && body["development_deadline"] > testing {
+				return errors.New("研发截止日期不能晚于测试截止日期")
+			}
+			var result struct {
+				Sprint api.Sprint `json:"sprint"`
+			}
+			if err := runtime.client.Do("POST", fmt.Sprintf("/projects/%d/sprints", projectID), body, &result); err != nil {
+				return err
+			}
+			sprint := result.Sprint
+			if sprint.ID <= 0 || sprint.StartDate != body["start_date"] || sprint.EndDate != body["end_date"] ||
+				sprint.DevelopmentDeadline != body["development_deadline"] || sprint.TestingDeadline != body["testing_deadline"] {
+				return errors.New("服务端未确认迭代或日期；迭代可能已创建，请先查询，勿直接重试创建")
+			}
+			fmt.Printf("已创建迭代 %s（ID %d）\n", sprint.Name, sprint.ID)
+			return nil
+		},
+	}
+	create.Flags().Int64P("project-id", "p", 0, "项目 ID")
+	create.Flags().String("name", "", "迭代名称")
+	create.Flags().String("start-date", "", "开始日期（YYYY-MM-DD）")
+	create.Flags().String("end-date", "", "结束日期（YYYY-MM-DD）")
+	create.Flags().String("development-deadline", "", "研发截止日期（YYYY-MM-DD）")
+	create.Flags().String("testing-deadline", "", "测试截止日期（YYYY-MM-DD）")
+	return create
 }
 
 func setOrganization(projects []api.Project, organization api.Organization) []api.Project {
@@ -167,10 +240,11 @@ func printProjects(file *os.File, projects []api.Project) error {
 
 func printSprints(file *os.File, sprints []api.Sprint) error {
 	table := newTable(file)
-	fmt.Fprintln(table, "迭代ID\t迭代名称\t状态\t开始日期\t结束日期")
+	fmt.Fprintln(table, "迭代ID\t迭代名称\t状态\t开始日期\t研发截止\t测试截止\t结束日期")
 	for _, sprint := range sprints {
-		fmt.Fprintf(table, "%d\t%s\t%s\t%s\t%s\n",
-			sprint.ID, sprint.Name, sprint.StatusLabel, sprint.StartDate, sprint.EndDate)
+		development, testing := sprintDeadlineLabels(sprint)
+		fmt.Fprintf(table, "%d\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			sprint.ID, sprint.Name, sprint.StatusLabel, sprint.StartDate, development, testing, sprint.EndDate)
 	}
 	return table.Flush()
 }
@@ -178,10 +252,14 @@ func printSprints(file *os.File, sprints []api.Sprint) error {
 func printBoard(file *os.File, board *api.Board) error {
 	fmt.Printf("组织：%s · 项目：%s · 迭代：%s\n",
 		board.Organization.Name, board.Project.Name, board.Sprint.Name)
+	development, testing := sprintDeadlineLabels(board.Sprint)
+	fmt.Printf("开始：%s → 研发：%s → 测试：%s → 结束：%s\n",
+		board.Sprint.StartDate, development, testing, board.Sprint.EndDate)
 	fmt.Println()
 
 	table := newTable(file)
-	fmt.Fprintln(table, "泳道\t类型\t编号\t标题\t状态\t负责人")
+	fmt.Fprintln(table, "泳道\t类型\t编号\t标题\t状态\t负责人\t任务分类\t超期提醒")
+	today := beijingToday(time.Now())
 	for _, swimlane := range board.Swimlanes {
 		swimlaneName := "未关联需求"
 		if swimlane.Requirement != nil {
@@ -194,9 +272,13 @@ func printBoard(file *os.File, board *api.Board) error {
 			if status == "" {
 				status = item.Status
 			}
-			fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\n",
+			classification := ""
+			if item.ItemType != "bug" {
+				classification = taskTypeLabel(item.TaskType.Name())
+			}
+			fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 				swimlaneName, taskLabel(item), displayCode(item), item.Title,
-				statusLabel(status), item.AssigneeName)
+				statusLabel(status), item.AssigneeName, classification, taskOverdueLabel(item, board.Sprint, today))
 		}
 	}
 	return table.Flush()

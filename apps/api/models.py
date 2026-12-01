@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import secrets
 
 from sqlalchemy import func
@@ -206,6 +206,8 @@ class Sprint(db.Model):
     name = db.Column(db.String(64))
     start_date = db.Column(db.Date)
     end_date = db.Column(db.Date)
+    development_deadline = db.Column(db.Date)
+    testing_deadline = db.Column(db.Date)
     status = db.Column(db.String(20), default='active') # open, active, closed
     description = db.Column(db.Text)
     goal = db.Column(db.Text)
@@ -260,6 +262,8 @@ class Sprint(db.Model):
             'name': self.name,
             'start_date': self.start_date.isoformat() if self.start_date else None,
             'end_date': self.end_date.isoformat() if self.end_date else None,
+            'development_deadline': self.development_deadline.isoformat() if self.development_deadline else None,
+            'testing_deadline': self.testing_deadline.isoformat() if self.testing_deadline else None,
             'status': self.status,
             'status_label': status_label,
             'progress': progress,
@@ -284,6 +288,8 @@ class Issue(db.Model):
     priority = db.Column(db.Integer, default=3) # 1 (High) to 5 (Low)
     time_estimate = db.Column(db.Float, default=0)  # 预估工时（小时，支持 0.5）
     item_code = db.Column(db.String(16), nullable=True)
+    created_at = db.Column(db.DateTime, nullable=True)
+    task_type = db.Column(db.String(11), nullable=True)
 
     assignee_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=True)
     project_id = db.Column(db.Integer, db.ForeignKey('project.id'))
@@ -294,10 +300,21 @@ class Issue(db.Model):
     requirement = db.relationship('Requirement', backref='issues')
 
     def to_dict(self):
+        deadline = None
+        if self.sprint and self.task_type in ('development', 'testing'):
+            deadline = getattr(self.sprint, f'{self.task_type}_deadline')
+        after_deadline = bool(
+            self.created_at and deadline
+            and (self.created_at + timedelta(hours=8)).date() > deadline
+        )
         return {
             'id': self.id,
             'title': self.title,
             'item_code': self.item_code,
+            'created_at': _utc_isoformat(self.created_at),
+            'task_type': self.task_type,
+            'after_development_deadline': self.task_type == 'development' and after_deadline,
+            'after_testing_deadline': self.task_type == 'testing' and after_deadline,
             'description': self.description,
             'status': self.status,
             'priority': self.priority,

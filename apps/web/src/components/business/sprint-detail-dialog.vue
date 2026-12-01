@@ -43,6 +43,8 @@ const form = reactive({
   status: 'active',
   start_date: '',
   end_date: '',
+  development_deadline: '',
+  testing_deadline: '',
   category: '',
   owner_id: undefined as number | undefined,
   description: '',
@@ -73,6 +75,8 @@ async function load() {
       status: details.sprint.status,
       start_date: details.sprint.start_date || '',
       end_date: details.sprint.end_date || '',
+      development_deadline: details.sprint.development_deadline || '',
+      testing_deadline: details.sprint.testing_deadline || '',
       category: details.sprint.category || '',
       owner_id: details.sprint.owner_id || undefined,
       description: details.sprint.description || '',
@@ -90,6 +94,10 @@ async function load() {
 async function save() {
   if (!props.sprintId || !form.name.trim())
     return
+  if (form.development_deadline && form.testing_deadline && form.development_deadline > form.testing_deadline) {
+    ElMessage.warning('研发截止日期不能晚于测试截止日期')
+    return
+  }
   saving.value = true
   try {
     await updateSprint(props.sprintId, {
@@ -226,6 +234,12 @@ async function remove() {
               </el-form-item>
               <el-form-item label="结束日期">
                 <el-date-picker v-model="form.end_date" type="date" value-format="YYYY-MM-DD" class="w-full" />
+              </el-form-item>
+              <el-form-item label="研发截止日期">
+                <el-date-picker v-model="form.development_deadline" type="date" value-format="YYYY-MM-DD" class="w-full" />
+              </el-form-item>
+              <el-form-item label="测试截止日期">
+                <el-date-picker v-model="form.testing_deadline" type="date" value-format="YYYY-MM-DD" class="w-full" />
               </el-form-item>
               <el-form-item label="负责人">
                 <el-select v-model="form.owner_id" filterable clearable class="w-full">

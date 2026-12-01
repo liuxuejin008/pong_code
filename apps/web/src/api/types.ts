@@ -10,6 +10,8 @@ type ContractRequirement = ApiSchemas['Requirement']
 type ContractIssue = ApiSchemas['Issue']
 type ContractBug = ApiSchemas['Bug']
 
+export type TaskType = NonNullable<ApiSchemas['TaskType']>
+
 export interface User extends ContractUser {
   id: number
   username: string

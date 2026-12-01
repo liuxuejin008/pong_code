@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Delete } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import {
   addIssueWorklog,
   deleteIssue,
@@ -10,9 +10,11 @@ import {
   updateIssue,
 } from '@/api/issues'
 import { apiErrorMessage } from '@/api/client'
-import type { Issue, Requirement, User, WorkLog } from '@/api/types'
+import type { Issue, Requirement, TaskType, User, WorkLog } from '@/api/types'
 import AppDialog from '@/components/app-dialog.vue'
 import StatusTag from '@/components/status-tag.vue'
+import { formatDateTime } from '@/shared/date-time'
+import { taskLateCreationLabel, taskTypeLabels } from '@/shared/issue'
 import WorklogForm from './worklog-form.vue'
 import WorklogList from './worklog-list.vue'
 
@@ -33,9 +35,11 @@ const loading = ref(false)
 const saving = ref(false)
 const tab = ref<'detail' | 'time'>('detail')
 const issue = ref<Issue | null>(null)
+const lateCreationLabel = computed(() => issue.value ? taskLateCreationLabel(issue.value) : '')
 const workLogs = ref<WorkLog[]>([])
 const form = reactive({
   title: '',
+  task_type: '' as TaskType | '',
   description: '',
   priority: 3,
   time_estimate: 0,
@@ -65,6 +69,7 @@ async function load() {
     workLogs.value = result.work_logs
     Object.assign(form, {
       title: result.issue.title,
+      task_type: result.issue.task_type || '',
       description: result.issue.description || '',
       priority: result.issue.priority,
       time_estimate: result.issue.time_estimate,
@@ -84,14 +89,20 @@ async function load() {
 async function save() {
   if (!props.issueId || !form.title.trim())
     return
+  const taskType = form.task_type || null
   saving.value = true
   try {
-    await updateIssue(props.issueId, {
+    const updated = await updateIssue(props.issueId, {
       ...form,
       title: form.title.trim(),
+      task_type: taskType,
       assignee_id: form.assignee_id || null,
       requirement_id: form.requirement_id || null,
     })
+    if (updated.task_type !== taskType) {
+      ElMessage.error('服务未确认任务分类，请刷新后重试')
+      return
+    }
     ElMessage.success('任务已更新')
     emit('update:modelValue', false)
     emit('changed')
@@ -166,6 +177,10 @@ async function removeWorklog(log: WorkLog) {
     <div v-loading="loading">
       <el-tabs v-model="tab">
         <el-tab-pane label="详情" name="detail">
+          <div class="mb-3 text-xs text-[var(--pc-text-muted)]">
+            创建时间：{{ issue?.created_at ? formatDateTime(issue.created_at) : '未知' }}
+            <span v-if="lateCreationLabel" class="ml-2 text-[var(--pc-warning)]">{{ lateCreationLabel }}</span>
+          </div>
           <el-form label-position="top" @submit.prevent="save">
             <el-form-item label="标题" required>
               <el-input v-model="form.title" maxlength="120" />
@@ -174,6 +189,12 @@ async function removeWorklog(log: WorkLog) {
               <el-input v-model="form.description" type="textarea" :rows="5" />
             </el-form-item>
             <div class="pc-form-grid grid grid-cols-2 max-[600px]:grid-cols-1">
+              <el-form-item label="任务类型">
+                <el-select v-model="form.task_type" data-testid="edit-issue-type-select" placeholder="未分类" class="w-full">
+                  <el-option label="未分类" value="" />
+                  <el-option v-for="(label, value) in taskTypeLabels" :key="value" :label="label" :value="value" />
+                </el-select>
+              </el-form-item>
               <el-form-item label="状态">
                 <el-select v-model="form.status" data-testid="edit-issue-status-select" class="w-full">
                   <el-option label="待处理" value="todo" />

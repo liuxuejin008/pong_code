@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { BoardItem, Swimlane } from '@/api/types'
+import type { BoardItem, Swimlane, TaskType } from '@/api/types'
 import {
   boardBugDefaultStatus,
   boardCollapsedStorageKey,
@@ -15,10 +15,11 @@ import {
   isSwimlaneInactive,
 } from './board'
 
-function task(id: number, timeSpent = 0, timeEstimate = 0, assigneeName: string | null = null): BoardItem {
+function task(id: number, timeSpent = 0, timeEstimate = 0, assigneeName: string | null = null, taskType: TaskType | null = null): BoardItem {
   return {
     id,
     item_type: 'task',
+    task_type: taskType,
     item_code: `TASK-${id}`,
     title: `任务 ${id}`,
     description: null,
@@ -83,6 +84,8 @@ describe('看板共享规则', () => {
       hours: 5,
       remainingEstimateByAssignee: [{ name: '未分配', hours: 0 }],
       activeBugCount: 0,
+      overdueTaskIds: new Set(),
+      overdueTaskCounts: { development: 0, testing: 0 },
       progress: 50,
     })
   })
@@ -110,6 +113,25 @@ describe('看板共享规则', () => {
       ],
       activeBugCount: 2,
     })
+  })
+
+  it('只按对应截止日计超期，并只汇总研发风险工时', () => {
+    const lanes: Swimlane[] = [{
+      requirement: null,
+      todo: [task(1, 0, 0, 'A', 'development'), task(2, 1, 7, 'A', 'development'), task(3, 0, 12, 'A', 'other')],
+      doing: [task(4, 0, 8, 'A', 'testing'), task(5, 0, 3, 'A'), bug(1, 0, 5, 'A')],
+      done: [task(6, 0, 9, 'A', 'development')],
+    }]
+    const sprint = { status: 'active', development_deadline: '2026-08-10', testing_deadline: '2026-08-11' } as const
+    const testingDueToday = calculateBoardTotals(lanes, sprint, '2026-08-11')
+    expect(testingDueToday.overdueTaskIds).toEqual(new Set([1, 2]))
+    expect(testingDueToday.overdueTaskCounts).toEqual({ development: 2, testing: 0 })
+    expect(testingDueToday.remainingEstimateByAssignee).toEqual([{ name: 'A', hours: 6 }])
+    expect(testingDueToday.activeBugCount).toBe(1)
+    expect(calculateBoardTotals(lanes, sprint, '2026-08-12').overdueTaskCounts).toEqual({ development: 2, testing: 1 })
+    expect(calculateBoardTotals(lanes, { ...sprint, status: 'closed' }, '2026-08-12').overdueTaskIds.size).toBe(0)
+    expect(calculateBoardTotals(lanes, { ...sprint, development_deadline: null }, '2026-08-12').remainingEstimateByAssignee)
+      .toEqual([{ name: 'A', hours: 34 }])
   })
 
   it('按单条泳道统计完成率', () => {
