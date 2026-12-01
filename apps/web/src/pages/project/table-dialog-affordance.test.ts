@@ -5,6 +5,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import BugsPage from './bugs/index.vue'
 import RequirementsPage from './requirements/index.vue'
 
+vi.mock('vue-router', () => ({
+  useRoute: () => ({ query: {} }),
+  useRouter: () => ({ replace: vi.fn() }),
+}))
+
 const apiMocks = vi.hoisted(() => ({
   getBugs: vi.fn(),
   getBugStats: vi.fn(),

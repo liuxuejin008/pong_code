@@ -120,17 +120,16 @@ def _project_bugs_url(project, app_base_url):
 
 
 def _bug_deeplink(bug, app_base_url):
-    """有迭代时跳看板对应迭代，否则跳项目缺陷列表。"""
+    """在迭代看板或项目缺陷列表中打开指定缺陷。"""
     project = bug.project
     base_url = app_base_url.rstrip('/')
     sprint_id = getattr(bug, 'sprint_id', None)
     if sprint_id:
         return (
             f'{base_url}/organizations/{project.organization_id}'
-            f'/projects/{project.id}/board?sprint={sprint_id}',
-            '查看迭代看板',
+            f'/projects/{project.id}/board?sprint={sprint_id}&bug={bug.id}'
         )
-    return _project_bugs_url(project, app_base_url), '查看项目缺陷'
+    return f'{_project_bugs_url(project, app_base_url)}?bug={bug.id}'
 
 
 def _button(text, url):
@@ -171,7 +170,7 @@ def build_bug_card(bug, app_base_url):
         ('描述', _escape_markdown(plain_text_summary(bug.description))),
     ]
     content = '\n'.join(f'**{label}：** {value}' for label, value in fields)
-    url, button_text = _bug_deeplink(bug, app_base_url)
+    url = _bug_deeplink(bug, app_base_url)
     bug_code = bug.item_code or f'BUG-{bug.id}'
     title = _single_line(f'新缺陷：{bug_code} {bug.title}')
     return {
@@ -188,7 +187,7 @@ def build_bug_card(bug, app_base_url):
             'body': {
                 'elements': [
                     {'tag': 'markdown', 'content': content},
-                    _button(button_text, url),
+                    _button('查看缺陷详情', url),
                 ],
             },
         },
@@ -206,7 +205,7 @@ def build_bug_fixed_card(bug, app_base_url):
         ('请验收', '缺陷已修复，请确认处理结果。'),
     ]
     content = '\n'.join(f'**{label}：** {value}' for label, value in fields)
-    url, _ = _bug_deeplink(bug, app_base_url)
+    url = _bug_deeplink(bug, app_base_url)
     return {
         'msg_type': 'interactive',
         'card': {

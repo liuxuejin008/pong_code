@@ -1,10 +1,12 @@
 import re
 import unittest
 from datetime import date, datetime, timedelta, timezone
+from types import SimpleNamespace
 from uuid import uuid4
 
 from playwright.sync_api import expect, sync_playwright
 
+from services.feishu_bot import build_bug_fixed_card
 from tests.e2e.support.server import MiniAgileServer
 
 
@@ -643,6 +645,40 @@ class VueAppE2ETestCase(unittest.TestCase):
         sprint_dialog = self.page.get_by_role("dialog")
         expect(sprint_dialog).to_be_visible()
         expect(sprint_dialog.get_by_text(sprint["name"], exact=True).first).to_be_visible()
+
+    def test_feishu_bug_link_opens_the_notified_bug(self):
+        organization, _, project, sprint = self._create_project_fixture()
+        project_path = f"/organizations/{organization['id']}/projects/{project['id']}"
+        for sprint_id, landing in [(sprint["id"], f"board?sprint={sprint['id']}"), (None, "bugs")]:
+            with self.subTest(landing=landing):
+                bug = self._api("post", f"/api/projects/{project['id']}/bugs", {
+                    "title": f"待验收缺陷_{uuid4().hex[:8]}",
+                    "description": "从飞书打开详情",
+                    "status": "fixed",
+                    "sprint_id": sprint_id,
+                })
+                card = build_bug_fixed_card(
+                    SimpleNamespace(**bug, project=SimpleNamespace(**project), reporter=None),
+                    self.base_url,
+                )
+                button = card["card"]["body"]["elements"][-1]
+                if sprint_id:
+                    self.context.clear_cookies()
+                self.page.goto(button["behaviors"][0]["default_url"])
+                if sprint_id:
+                    self.page.get_by_test_id("login-username").fill(self.username)
+                    self.page.get_by_test_id("login-password").fill(PASSWORD)
+                    self.page.get_by_test_id("login-submit").click()
+                dialog = self.page.get_by_role("dialog")
+                expect(dialog.get_by_test_id("bug-view-heading")).to_have_text(
+                    bug["title"], timeout=60_000
+                )
+                expect(dialog.get_by_test_id("bug-view-title")).to_have_text(
+                    bug["item_code"] or f"BUG-{bug['id']}"
+                )
+                dialog.get_by_role("button", name="关闭", exact=True).last.click()
+                expect(dialog).not_to_be_visible()
+                expect(self.page).to_have_url(f"{self.base_url}{project_path}/{landing}")
 
     def test_bug_status_and_evidence_flow(self):
         organization, _, project, sprint = self._create_project_fixture()

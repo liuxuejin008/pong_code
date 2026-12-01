@@ -51,6 +51,7 @@ import {
   type BoardStatus,
 } from '@/shared/board'
 import { calculateBoardDeadlines } from '@/shared/deadline'
+import { useBugView } from '@/shared/use-bug-view'
 import { useProjectContext } from '@/shared/use-project-context'
 import { useAuthStore } from '@/stores/auth'
 
@@ -83,13 +84,12 @@ let collapsePreferenceKey = ''
 const createIssueOpen = ref(false)
 const createBugOpen = ref(false)
 const issueDialogOpen = ref(false)
-const bugViewOpen = ref(false)
+const { selectedBugId, viewOpen: bugViewOpen } = useBugView()
 const bugDialogOpen = ref(false)
 const requirementBindOpen = ref(false)
 const bugDialogTab = ref<'detail' | 'evidence' | 'time'>('detail')
 const selectedRequirementId = ref<number | null>(null)
 const selectedIssueId = ref<number | null>(null)
-const selectedBugId = ref<number | null>(null)
 const sprintStatusUpdating = ref(false)
 
 const swimlanes = computed(() => board.value?.swimlanes || [])
@@ -697,6 +697,7 @@ watch(
     <BugViewDialog
       v-model="bugViewOpen"
       :bug-id="selectedBugId"
+      :project-id="projectId"
       @edit="editBugFromView"
     />
     <BugDetailDialog

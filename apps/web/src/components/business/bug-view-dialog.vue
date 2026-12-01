@@ -24,6 +24,7 @@ import WorklogList from './worklog-list.vue'
 const props = defineProps<{
   modelValue: boolean
   bugId: number | null
+  projectId: number
 }>()
 
 const emit = defineEmits<{
@@ -54,30 +55,36 @@ const dialogTitle = computed(() => {
 
 watch(
   () => [props.modelValue, props.bugId] as const,
-  async ([open]) => {
-    if (open && props.bugId)
-      await load()
+  async ([open, id], _, onCleanup) => {
+    if (!open || !id)
+      return
+    let current = true
+    onCleanup(() => { current = false })
+    loading.value = true
+    bug.value = null
+    try {
+      const result = await getBug(id)
+      if (!current)
+        return
+      if (result.bug.project_id !== props.projectId)
+        throw new Error('该缺陷不属于当前项目')
+      bug.value = result.bug
+      workLogs.value = result.work_logs
+      evidences.value = result.evidences
+    }
+    catch (error) {
+      if (current) {
+        ElMessage.error(apiErrorMessage(error, '加载缺陷失败'))
+        emit('update:modelValue', false)
+      }
+    }
+    finally {
+      if (current)
+        loading.value = false
+    }
   },
   { immediate: true },
 )
-
-async function load() {
-  if (!props.bugId)
-    return
-  loading.value = true
-  try {
-    const result = await getBug(props.bugId)
-    bug.value = result.bug
-    workLogs.value = result.work_logs
-    evidences.value = result.evidences
-  }
-  catch (error) {
-    ElMessage.error(apiErrorMessage(error, '加载缺陷失败'))
-  }
-  finally {
-    loading.value = false
-  }
-}
 
 function openEdit(tab: 'detail' | 'evidence' | 'time' = 'detail') {
   emit('update:modelValue', false)

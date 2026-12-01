@@ -29,6 +29,7 @@ describe('缺陷查看弹窗时间显示', () => {
     apiMocks.getBug.mockResolvedValue({
       bug: {
         id: 16,
+        project_id: 1,
         item_code: 'NWT-016',
         title: '时区问题',
         description: '',
@@ -61,7 +62,7 @@ describe('缺陷查看弹窗时间显示', () => {
 
   it('把无时区标记的 UTC 时间按北京时间展示', async () => {
     const wrapper = mount(BugViewDialog, {
-      props: { modelValue: true, bugId: 16 },
+      props: { modelValue: true, bugId: 16, projectId: 1 },
       global: {
         stubs: {
           AppDialog: PassThroughStub,

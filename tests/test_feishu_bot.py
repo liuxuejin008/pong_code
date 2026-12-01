@@ -151,11 +151,11 @@ def test_build_bug_card_has_fixed_schema_and_escaped_dynamic_values():
     )
     assert elements[-1] == {
         'tag': 'button',
-        'text': {'tag': 'plain_text', 'content': '查看项目缺陷'},
+        'text': {'tag': 'plain_text', 'content': '查看缺陷详情'},
         'type': 'primary',
         'behaviors': [{
             'type': 'open_url',
-            'default_url': 'https://pong.example/organizations/7/projects/9/bugs',
+            'default_url': 'https://pong.example/organizations/7/projects/9/bugs?bug=11',
         }],
     }
 
@@ -165,9 +165,9 @@ def test_build_bug_card_links_to_sprint_board_when_sprint_assigned():
 
     button = feishu_bot.build_bug_card(bug, 'https://pong.example/')['card']['body']['elements'][-1]
 
-    assert button['text']['content'] == '查看迭代看板'
+    assert button['text']['content'] == '查看缺陷详情'
     assert button['behaviors'][0]['default_url'] == (
-        'https://pong.example/organizations/7/projects/9/board?sprint=42'
+        'https://pong.example/organizations/7/projects/9/board?sprint=42&bug=11'
     )
 
 
@@ -241,6 +241,11 @@ def test_build_bug_fixed_card_mentions_reporter_for_acceptance():
     content = message['card']['body']['elements'][0]['content']
     assert '**创建人：** <at email="zhangsan@example.com">张三</at>' in content
     assert '**请验收：** 缺陷已修复，请确认处理结果。' in content
+    button = message['card']['body']['elements'][-1]
+    assert button['text']['content'] == '去验收'
+    assert button['behaviors'][0]['default_url'] == (
+        'https://pong.example/organizations/7/projects/9/bugs?bug=11'
+    )
 
 
 def test_build_test_card_has_fixed_structure_and_test_wording():
