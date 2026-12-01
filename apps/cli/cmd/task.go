@@ -3,6 +3,7 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -384,8 +385,62 @@ func addTaskCommands(root *cobra.Command) {
 	}
 	deleteCmd.Flags().Bool("yes", false, "跳过删除确认")
 
-	task.AddCommand(listCmd, showCmd, createCmd, updateCmd, moveCmd, deleteCmd)
+	task.AddCommand(listCmd, showCmd, createCmd, updateCmd, moveCmd, deleteCmd, newTaskWorklogCommand())
 	root.AddCommand(task)
+}
+
+func newTaskWorklogCommand() *cobra.Command {
+	worklog := &cobra.Command{Use: "worklog", Short: "管理任务工时"}
+	add := &cobra.Command{
+		Use:   "add <task-id>",
+		Short: "登记任务实际工时",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			taskID, err := strconv.ParseInt(args[0], 10, 64)
+			if err != nil || taskID <= 0 {
+				return errors.New("任务 ID 必须是正整数")
+			}
+			hours, _ := cmd.Flags().GetFloat64("hours")
+			if hours <= 0 || math.IsNaN(hours) || math.IsInf(hours, 0) {
+				return errors.New("--hours 必须是大于 0 的有限数字")
+			}
+			description, _ := cmd.Flags().GetString("description")
+			body := map[string]any{"hours": hours, "description": description}
+			if cmd.Flags().Changed("date") {
+				date, _ := cmd.Flags().GetString("date")
+				if _, err := time.Parse(time.DateOnly, date); err != nil || strings.HasPrefix(date, "0000-") {
+					return errors.New("--date 必须使用有效的 YYYY-MM-DD 日期")
+				}
+				body["date"] = date
+			}
+			runtime, err := newRuntime(cmd, true)
+			if err != nil {
+				return err
+			}
+			var result struct {
+				Log struct {
+					ID    int64   `json:"id"`
+					Date  string  `json:"date"`
+					Hours float64 `json:"hours"`
+				} `json:"log"`
+				Issue api.Issue `json:"issue"`
+			}
+			if err := runtime.client.Do("POST", fmt.Sprintf("/issues/%d/worklogs", taskID), body, &result); err != nil {
+				return err
+			}
+			if result.Log.ID <= 0 || result.Log.Date == "" || result.Log.Hours <= 0 || result.Issue.ID != taskID {
+				return fmt.Errorf("服务端未确认任务 %d 的工时登记；请先查看任务详情，勿直接重试", taskID)
+			}
+			fmt.Printf("已登记任务 %d 的工时（记录 ID %d）：%s，%g 小时；任务累计 %.1f 小时\n",
+				taskID, result.Log.ID, result.Log.Date, result.Log.Hours, result.Issue.TimeSpent)
+			return nil
+		},
+	}
+	add.Flags().Float64("hours", 0, "实际工时（小时，支持小数，必填）")
+	add.Flags().String("date", "", "工时日期（YYYY-MM-DD）；不填时由服务端计算")
+	add.Flags().String("description", "", "工作说明")
+	worklog.AddCommand(add)
+	return worklog
 }
 
 func validStatus(value string) bool {
