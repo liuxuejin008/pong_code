@@ -38,12 +38,14 @@ type OrganizationDetail struct {
 }
 
 type Sprint struct {
-	ID          int64  `json:"id"`
-	Name        string `json:"name"`
-	Status      string `json:"status"`
-	StatusLabel string `json:"status_label"`
-	StartDate   string `json:"start_date"`
-	EndDate     string `json:"end_date"`
+	ID                  int64  `json:"id"`
+	Name                string `json:"name"`
+	Status              string `json:"status"`
+	StatusLabel         string `json:"status_label"`
+	StartDate           string `json:"start_date"`
+	EndDate             string `json:"end_date"`
+	DevelopmentDeadline string `json:"development_deadline"`
+	TestingDeadline     string `json:"testing_deadline"`
 }
 
 type ProjectDetail struct {
@@ -70,21 +72,44 @@ type RequirementDeleteResult struct {
 }
 
 type Issue struct {
-	ID               int64   `json:"id"`
-	ItemCode         string  `json:"item_code"`
-	Title            string  `json:"title"`
-	Description      string  `json:"description"`
-	Status           string  `json:"status"`
-	Priority         int     `json:"priority"`
-	TimeEstimate     float64 `json:"time_estimate"`
-	TimeSpent        float64 `json:"time_spent"`
-	AssigneeID       int64   `json:"assignee_id"`
-	AssigneeName     string  `json:"assignee_name"`
-	ProjectID        int64   `json:"project_id"`
-	SprintID         int64   `json:"sprint_id"`
-	RequirementID    int64   `json:"requirement_id"`
-	RequirementTitle string  `json:"requirement_title"`
-	ItemType         string  `json:"item_type"`
+	ID                       int64    `json:"id"`
+	ItemCode                 string   `json:"item_code"`
+	Title                    string   `json:"title"`
+	Description              string   `json:"description"`
+	Status                   string   `json:"status"`
+	Priority                 int      `json:"priority"`
+	TimeEstimate             float64  `json:"time_estimate"`
+	TimeSpent                float64  `json:"time_spent"`
+	AssigneeID               int64    `json:"assignee_id"`
+	AssigneeName             string   `json:"assignee_name"`
+	ProjectID                int64    `json:"project_id"`
+	SprintID                 int64    `json:"sprint_id"`
+	RequirementID            int64    `json:"requirement_id"`
+	RequirementTitle         string   `json:"requirement_title"`
+	ItemType                 string   `json:"item_type"`
+	TaskType                 TaskType `json:"task_type"`
+	AfterDevelopmentDeadline bool     `json:"after_development_deadline"`
+	AfterTestingDeadline     bool     `json:"after_testing_deadline"`
+}
+
+type TaskType struct {
+	Value   *string
+	Present bool
+}
+
+func (taskType *TaskType) UnmarshalJSON(data []byte) error {
+	if err := json.Unmarshal(data, &taskType.Value); err != nil {
+		return err
+	}
+	taskType.Present = true
+	return nil
+}
+
+func (taskType TaskType) Name() string {
+	if taskType.Value == nil {
+		return ""
+	}
+	return *taskType.Value
 }
 
 type BoardItem struct {

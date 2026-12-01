@@ -3,8 +3,9 @@ import { ElMessage } from 'element-plus'
 import { reactive, ref, watch } from 'vue'
 import { createIssue } from '@/api/issues'
 import { apiErrorMessage } from '@/api/client'
-import type { Requirement, User } from '@/api/types'
+import type { Requirement, TaskType, User } from '@/api/types'
 import AppDialog from '@/components/app-dialog.vue'
+import { taskLateCreationLabel, taskTypeLabels } from '@/shared/issue'
 
 const props = defineProps<{
   modelValue: boolean
@@ -23,6 +24,7 @@ const emit = defineEmits<{
 const submitting = ref(false)
 const form = reactive({
   title: '',
+  task_type: null as TaskType | null,
   description: '',
   priority: 3,
   time_estimate: 0,
@@ -34,6 +36,7 @@ watch(() => props.modelValue, (open) => {
   if (!open)
     return
   form.title = ''
+  form.task_type = null
   form.description = ''
   form.priority = 3
   form.time_estimate = 0
@@ -46,16 +49,24 @@ async function submit() {
     ElMessage.warning('请输入任务标题')
     return
   }
+  if (!form.task_type) {
+    ElMessage.warning('请选择任务类型')
+    return
+  }
   submitting.value = true
   try {
-    await createIssue(props.projectId, {
+    const issue = await createIssue(props.projectId, {
       ...form,
       title: form.title.trim(),
       sprint_id: props.sprintId || null,
       requirement_id: form.requirement_id || null,
       assignee_id: form.assignee_id || null,
     })
-    ElMessage.success('任务创建成功')
+    const label = taskLateCreationLabel(issue)
+    if (label)
+      ElMessage.warning(`任务创建成功：${label}`)
+    else
+      ElMessage.success('任务创建成功')
     emit('update:modelValue', false)
     emit('saved')
   }
@@ -84,6 +95,11 @@ async function submit() {
         <el-input v-model="form.description" type="textarea" :rows="4" />
       </el-form-item>
       <div class="pc-form-grid grid grid-cols-2 max-[600px]:grid-cols-1">
+        <el-form-item label="任务类型" required>
+          <el-select v-model="form.task_type" data-testid="create-issue-type-select" placeholder="请选择任务类型" class="w-full">
+            <el-option v-for="(label, value) in taskTypeLabels" :key="value" :label="label" :value="value" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="优先级">
           <el-select v-model="form.priority" class="w-full">
             <el-option v-for="level in 5" :key="level" :label="`P${level}`" :value="level" />

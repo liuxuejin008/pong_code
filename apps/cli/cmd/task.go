@@ -6,6 +6,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/liuxuejin008/pong_code/apps/cli/internal/api"
 	"github.com/spf13/cobra"
@@ -59,6 +60,14 @@ func addTaskCommands(root *cobra.Command) {
 		Use:   "list",
 		Short: "列出当前迭代的任务",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			status, _ := cmd.Flags().GetString("status")
+			if status != "" && !validStatus(status) {
+				return errors.New("状态必须是 todo、doing 或 done")
+			}
+			taskType, _ := cmd.Flags().GetString("type")
+			if cmd.Flags().Changed("type") && !validTaskType(taskType) && taskType != unclassified {
+				return fmt.Errorf("任务分类必须是 %s，或 unclassified", taskTypeChoices)
+			}
 			runtime, err := newRuntime(cmd, true)
 			if err != nil {
 				return err
@@ -71,25 +80,18 @@ func addTaskCommands(root *cobra.Command) {
 			if err != nil {
 				return err
 			}
-			status, err := cmd.Flags().GetString("status")
-			if err != nil {
-				return err
-			}
-			if status != "" && !validStatus(status) {
-				return errors.New("状态必须是 todo、doing 或 done")
-			}
-
 			var tasks []api.BoardItem
 			for _, swimlane := range board.Swimlanes {
 				tasks = append(tasks, swimlane.Todo...)
 				tasks = append(tasks, swimlane.Doing...)
 				tasks = append(tasks, swimlane.Done...)
 			}
-			return printTasks(os.Stdout, board, tasks, status)
+			return printTasks(os.Stdout, board, tasks, status, taskType)
 		},
 	}
 	addTaskContextFlags(listCmd)
 	listCmd.Flags().String("status", "", "按 todo、doing 或 done 过滤")
+	listCmd.Flags().String("type", "", "按分类过滤："+taskTypeChoices+"，或 unclassified")
 
 	showCmd := &cobra.Command{
 		Use:   "show <task-id>",
@@ -128,6 +130,10 @@ func addTaskCommands(root *cobra.Command) {
 			if title == "" {
 				return errors.New("必须通过 --title 输入任务标题")
 			}
+			taskType, _ := cmd.Flags().GetString("type")
+			if !validTaskType(taskType) {
+				return fmt.Errorf("任务分类必须是 %s", taskTypeChoices)
+			}
 			projectID, sprintID, err := taskContext(cmd, runtime)
 			if err != nil {
 				return err
@@ -160,6 +166,7 @@ func addTaskCommands(root *cobra.Command) {
 				"priority":      priority,
 				"time_estimate": estimate,
 				"sprint_id":     sprintID,
+				"task_type":     taskType,
 			}
 			if cmd.Flags().Changed("assignee-id") {
 				assigneeID, _ := cmd.Flags().GetInt64("assignee-id")
@@ -181,12 +188,20 @@ func addTaskCommands(root *cobra.Command) {
 			if err := runtime.client.Do("POST", path, body, &issue); err != nil {
 				return err
 			}
+			if issue.TaskType.Name() != taskType {
+				return fmt.Errorf("服务端未确认任务 %s（ID %d）的分类；任务可能已创建，请先查询，勿直接重试创建", issue.ItemCode, issue.ID)
+			}
 			fmt.Printf("已创建任务 %s · %s（ID %d）\n", issue.ItemCode, issue.Title, issue.ID)
+			fmt.Printf("任务分类：%s\n", taskTypeLabel(taskType))
+			if label := lateCreationLabel(issue); label != "" {
+				fmt.Printf("提醒：%s\n", label)
+			}
 			return nil
 		},
 	}
 	addTaskContextFlags(createCmd)
 	createCmd.Flags().String("title", "", "任务标题")
+	createCmd.Flags().String("type", developmentTask, "任务分类："+taskTypeChoices)
 	createCmd.Flags().String("description", "", "任务描述")
 	createCmd.Flags().Int("priority", 3, "优先级：1 最高，5 最低")
 	createCmd.Flags().Float64("estimate-hours", 0, "预估工时")
@@ -207,6 +222,20 @@ func addTaskCommands(root *cobra.Command) {
 				return errors.New("任务 ID 必须是正整数")
 			}
 			body := map[string]any{}
+			taskType, _ := cmd.Flags().GetString("type")
+			clearType, _ := cmd.Flags().GetBool("clear-type")
+			setType := cmd.Flags().Changed("type")
+			if setType && clearType {
+				return errors.New("--type 和 --clear-type 不能同时使用")
+			}
+			if setType {
+				if !validTaskType(taskType) {
+					return fmt.Errorf("任务分类必须是 %s", taskTypeChoices)
+				}
+				body["task_type"] = taskType
+			} else if clearType {
+				body["task_type"] = nil
+			}
 			if cmd.Flags().Changed("title") {
 				title, _ := cmd.Flags().GetString("title")
 				title = strings.TrimSpace(title)
@@ -267,11 +296,20 @@ func addTaskCommands(root *cobra.Command) {
 			if err := runtime.client.Do("PUT", path, body, &issue); err != nil {
 				return err
 			}
+			if (setType && issue.TaskType.Name() != taskType) ||
+				(clearType && (!issue.TaskType.Present || issue.TaskType.Value != nil)) {
+				return fmt.Errorf("服务端未确认任务 %d 的分类更新，请查询任务当前分类", taskID)
+			}
 			fmt.Printf("已更新任务 %s · %s\n", issue.ItemCode, issue.Title)
+			if setType || clearType {
+				fmt.Printf("任务分类：%s\n", taskTypeLabel(issue.TaskType.Name()))
+			}
 			return nil
 		},
 	}
 	updateCmd.Flags().String("title", "", "任务标题")
+	updateCmd.Flags().String("type", "", "任务分类："+taskTypeChoices)
+	updateCmd.Flags().Bool("clear-type", false, "清空任务分类")
 	updateCmd.Flags().String("description", "", "任务描述")
 	updateCmd.Flags().String("status", "", "todo、doing 或 done")
 	updateCmd.Flags().Int("priority", 3, "优先级")
@@ -354,18 +392,24 @@ func validStatus(value string) bool {
 	return value == "todo" || value == "doing" || value == "done"
 }
 
-func printTasks(file *os.File, board *api.Board, items []api.BoardItem, status string) error {
+func printTasks(file *os.File, board *api.Board, items []api.BoardItem, status, taskType string) error {
 	fmt.Printf("项目：%s · 迭代：%s\n", board.Project.Name, board.Sprint.Name)
 	table := newTable(file)
-	fmt.Fprintln(table, "ID\t编号\t标题\t需求\t状态\t优先级\t负责人")
+	fmt.Fprintln(table, "ID\t编号\t标题\t需求\t状态\t优先级\t负责人\t任务分类\t超期提醒")
+	today := beijingToday(time.Now())
 	count := 0
 	for _, item := range items {
 		if item.ItemType == "bug" || (status != "" && item.Status != status) {
 			continue
 		}
-		fmt.Fprintf(table, "%d\t%s\t%s\t%s\t%s\t%d\t%s\n",
+		classification := item.TaskType.Name()
+		if taskType != "" && taskType != classification && !(taskType == unclassified && classification == "") {
+			continue
+		}
+		fmt.Fprintf(table, "%d\t%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s\n",
 			item.ID, displayCode(item), item.Title, item.RequirementTitle,
-			statusLabel(item.Status), item.Priority, item.AssigneeName)
+			statusLabel(item.Status), item.Priority, item.AssigneeName,
+			taskTypeLabel(classification), taskOverdueLabel(item, board.Sprint, today))
 		count++
 	}
 	if err := table.Flush(); err != nil {
@@ -383,6 +427,10 @@ func printIssue(file *os.File, issue api.Issue) error {
 	fmt.Fprintf(table, "标题\t%s\n", issue.Title)
 	fmt.Fprintf(table, "描述\t%s\n", issue.Description)
 	fmt.Fprintf(table, "状态\t%s\n", statusLabel(issue.Status))
+	fmt.Fprintf(table, "任务分类\t%s\n", taskTypeLabel(issue.TaskType.Name()))
+	if label := lateCreationLabel(issue); label != "" {
+		fmt.Fprintf(table, "提醒\t%s\n", label)
+	}
 	fmt.Fprintf(table, "优先级\t%d\n", issue.Priority)
 	fmt.Fprintf(table, "预估工时\t%.1f\n", issue.TimeEstimate)
 	fmt.Fprintf(table, "已用工时\t%.1f\n", issue.TimeSpent)

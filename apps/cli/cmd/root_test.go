@@ -298,7 +298,7 @@ func TestTaskCreateUsesActiveSprintAndSendsPayload(t *testing.T) {
 			if err := json.NewDecoder(request.Body).Decode(&createdBody); err != nil {
 				t.Errorf("decode request = %v", err)
 			}
-			_, _ = writer.Write([]byte(`{"id":40,"item_code":"CLI-001","title":"Write CLI","status":"todo"}`))
+			_, _ = writer.Write([]byte(`{"id":40,"item_code":"CLI-001","title":"Write CLI","status":"todo","task_type":"development","after_development_deadline":true}`))
 		default:
 			t.Errorf("unexpected request %s %s", request.Method, request.URL.Path)
 			http.NotFound(writer, request)
@@ -317,10 +317,10 @@ func TestTaskCreateUsesActiveSprintAndSendsPayload(t *testing.T) {
 	if err != nil {
 		t.Fatalf("task create error = %v, output = %q", err, output)
 	}
-	if createdBody["sprint_id"] != float64(20) || createdBody["title"] != "Write CLI" || createdBody["priority"] != float64(2) {
+	if createdBody["sprint_id"] != float64(20) || createdBody["title"] != "Write CLI" || createdBody["priority"] != float64(2) || createdBody["task_type"] != "development" {
 		t.Fatalf("created body = %#v", createdBody)
 	}
-	if !strings.Contains(output, "已创建任务 CLI-001") {
+	if !strings.Contains(output, "已创建任务 CLI-001") || !strings.Contains(output, "提醒：研发后创建") {
 		t.Fatalf("output = %q", output)
 	}
 }

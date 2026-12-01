@@ -97,17 +97,14 @@ const laneOptions = computed(() => swimlanes.value.map(lane => ({
 })))
 const sprint = computed(() => board.value?.sprint || null)
 const totals = computed(() => {
-  return calculateBoardTotals(swimlanes.value)
+  return calculateBoardTotals(swimlanes.value, sprint.value)
 })
-const sprintDateRange = computed(() => {
-  if (sprint.value?.start_date && sprint.value.end_date)
-    return `${sprint.value.start_date} → ${sprint.value.end_date}`
-  if (sprint.value?.start_date)
-    return `从 ${sprint.value.start_date}`
-  if (sprint.value?.end_date)
-    return `截至 ${sprint.value.end_date}`
-  return '未设置迭代时间'
-})
+const sprintMilestones = computed(() => [
+  { label: '创建', value: sprint.value?.start_date || '未设置' },
+  { label: '研发', value: sprint.value?.development_deadline || '还未评估' },
+  { label: '测试', value: sprint.value?.testing_deadline || '未设置' },
+  { label: '结束', value: sprint.value?.end_date || '未设置' },
+])
 
 function laneId(lane: Swimlane) {
   return boardLaneId(lane)
@@ -512,9 +509,12 @@ watch(
                 data-testid="board-summary"
                 class="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm font-medium text-[var(--pc-text-secondary)]"
               >
-                <span class="inline-flex items-center gap-1.5 whitespace-nowrap">
+                <span data-testid="board-sprint-milestones" class="inline-flex flex-wrap items-center gap-x-1.5 gap-y-1">
                   <el-icon class="text-[var(--pc-action)]"><Calendar /></el-icon>
-                  {{ sprintDateRange }}
+                  <span v-for="(milestone, index) in sprintMilestones" :key="milestone.label" class="whitespace-nowrap">
+                    <span v-if="index" aria-hidden="true" class="mr-1.5 text-[var(--pc-text-muted)]">→</span>
+                    {{ milestone.label }}：{{ milestone.value }}
+                  </span>
                 </span>
                 <span class="inline-flex items-center gap-1.5 whitespace-nowrap">
                   <el-icon class="text-[var(--pc-action)]"><CollectionTag /></el-icon>
@@ -575,10 +575,20 @@ watch(
             <BoardDeadline
               :start-date="sprint.start_date"
               :end-date="sprint.end_date"
+              :development-deadline="sprint.development_deadline"
+              :testing-deadline="sprint.testing_deadline"
               :status="sprint.status"
               :remaining-estimates="totals.remainingEstimateByAssignee"
               :bug-count="totals.activeBugCount"
             />
+            <div v-if="totals.overdueTaskCounts.development || totals.overdueTaskCounts.testing" class="mt-2 flex flex-wrap gap-2" data-testid="board-overdue-task-counts">
+              <el-tag v-if="totals.overdueTaskCounts.development" type="danger">
+                研发超期未完成：{{ totals.overdueTaskCounts.development }} 项
+              </el-tag>
+              <el-tag v-if="totals.overdueTaskCounts.testing" type="danger">
+                测试超期未完成：{{ totals.overdueTaskCounts.testing }} 项
+              </el-tag>
+            </div>
           </div>
 
           <div class="mt-4 flex items-center" data-testid="board-progress">
@@ -650,6 +660,7 @@ watch(
                   :lane-id="laneId(lane)"
                   :lane-options="laneOptions"
                   :items="columnItems(lane, column.value)"
+                  :overdue-task-ids="totals.overdueTaskIds"
                   :hidden-count="columnHiddenCount(lane, column.value)"
                   @open="openItem"
                   @view="viewBug"

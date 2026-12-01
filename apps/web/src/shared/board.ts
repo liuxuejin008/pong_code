@@ -1,4 +1,5 @@
-import type { BoardItem, Bug, Swimlane } from '@/api/types'
+import type { BoardItem, Bug, Sprint, Swimlane } from '@/api/types'
+import { getBeijingToday } from './deadline'
 
 export type BoardStatus = 'todo' | 'doing' | 'done'
 
@@ -80,19 +81,37 @@ export function calculateSwimlaneProgress(lane: Swimlane) {
   return items ? Math.round(lane.done.length / items * 100) : 0
 }
 
-export function calculateBoardTotals(swimlanes: Swimlane[]) {
+export function calculateBoardTotals(
+  swimlanes: Swimlane[],
+  sprint?: Pick<Sprint, 'status' | 'development_deadline' | 'testing_deadline'> | null,
+  today = getBeijingToday(),
+) {
   const items: BoardItem[] = swimlanes.flatMap(lane => [...lane.todo, ...lane.doing, ...lane.done])
   const activeItems: BoardItem[] = swimlanes.flatMap(lane => [...lane.todo, ...lane.doing])
   const done = swimlanes.reduce((sum, lane) => sum + lane.done.length, 0)
   const remainingEstimateByAssignee = new Map<string, number>()
+  const overdueTaskIds = new Set<number>()
+  const overdueTaskCounts = { development: 0, testing: 0 }
   let activeBugCount = 0
 
   for (const item of activeItems) {
+    if (item.item_type === 'bug')
+      activeBugCount += 1
+    if (item.item_type === 'task' && sprint?.status !== 'closed') {
+      const type = item.task_type
+      if (type === 'development' || type === 'testing') {
+        const deadline = type === 'development' ? sprint?.development_deadline : sprint?.testing_deadline
+        if (deadline && today > deadline) {
+          overdueTaskIds.add(item.id)
+          overdueTaskCounts[type] += 1
+        }
+      }
+    }
+    if (sprint?.development_deadline && (item.item_type !== 'task' || item.task_type !== 'development'))
+      continue
     const assignee = item.assignee_name || '未分配'
     const remaining = Math.max(Number(item.time_estimate || 0) - Number(item.time_spent || 0), 0)
     remainingEstimateByAssignee.set(assignee, Number(((remainingEstimateByAssignee.get(assignee) || 0) + remaining).toFixed(1)))
-    if (item.item_type === 'bug')
-      activeBugCount += 1
   }
 
   return {
@@ -105,6 +124,8 @@ export function calculateBoardTotals(swimlanes: Swimlane[]) {
       .map(([name, hours]) => ({ name, hours }))
       .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)),
     activeBugCount,
+    overdueTaskIds,
+    overdueTaskCounts,
     progress: items.length ? Math.round(done / items.length * 100) : 0,
   }
 }

@@ -7,6 +7,8 @@ import { calculateSprintDeadline, calculateWorkloadRisk, type DeadlineTone } fro
 const props = defineProps<{
   startDate: string | null
   endDate: string | null
+  developmentDeadline?: string | null
+  testingDeadline?: string | null
   status: 'open' | 'active' | 'closed'
   remainingEstimates?: Array<{ name: string, hours: number }>
   bugCount?: number
@@ -14,7 +16,7 @@ const props = defineProps<{
   today?: string
 }>()
 
-const deadline = computed(() => calculateSprintDeadline(
+const iterationDeadline = computed(() => calculateSprintDeadline(
   {
     startDate: props.startDate,
     endDate: props.endDate,
@@ -22,6 +24,16 @@ const deadline = computed(() => calculateSprintDeadline(
   },
   props.today,
 ))
+const deadline = computed(() => props.developmentDeadline
+  ? calculateSprintDeadline({ endDate: props.developmentDeadline, status: props.status }, props.today)
+  : iterationDeadline.value)
+const testingDeadline = computed(() => calculateSprintDeadline({
+  endDate: props.testingDeadline,
+  status: 'active',
+}, props.today))
+const testingLabel = computed(() => props.testingDeadline
+  ? `${props.testingDeadline}（${testingDeadline.value.label}）`
+  : testingDeadline.value.label)
 
 const toneColors: Record<DeadlineTone, string> = {
   action: 'var(--pc-action)',
@@ -66,10 +78,8 @@ const remainingHoursLabel = computed(() => {
     : '0h'
   return `（预估剩余人员工时 ${estimateLabel}，缺陷数量：${props.bugCount || 0}）`
 })
-const displayLabel = computed(() => `${deadline.value.label}${remainingHoursLabel.value}`)
-const progressLabel = computed(() => deadline.value.percent === null
-  ? `迭代截止状态：${displayLabel.value}`
-  : `迭代时间进度 ${deadline.value.percent}%，${displayLabel.value}`)
+const displayLabel = computed(() => `${props.developmentDeadline ? '研发截止' : '迭代结束（研发截止未设置）'}：${deadline.value.label}${remainingHoursLabel.value}`)
+const progressLabel = computed(() => `迭代时间进度 ${iterationDeadline.value.percent}%，${iterationDeadline.value.label}`)
 </script>
 
 <template>
@@ -84,20 +94,21 @@ const progressLabel = computed(() => deadline.value.percent === null
       <el-icon :size="15"><Clock /></el-icon>
       {{ displayLabel }}
     </span>
+    <span class="text-[13px] text-[var(--pc-text-secondary)]">测试截止：{{ testingLabel }}</span>
 
     <div
-      v-if="deadline.showProgress"
+      v-if="iterationDeadline.showProgress"
       class="h-1.5 min-w-[180px] max-w-[520px] flex-1 overflow-hidden rounded-full bg-[var(--pc-border-soft)]"
       role="progressbar"
       aria-label="迭代截止倒计时"
       aria-valuemin="0"
       aria-valuemax="100"
-      :aria-valuenow="deadline.percent ?? 0"
+      :aria-valuenow="iterationDeadline.percent ?? 0"
       :aria-valuetext="progressLabel"
     >
       <div
         class="h-full rounded-full transition-[width] duration-[160ms] ease-out"
-        :style="{ width: `${deadline.percent ?? 0}%`, backgroundColor: toneColor }"
+        :style="{ width: `${iterationDeadline.percent ?? 0}%`, backgroundColor: toneColors[iterationDeadline.tone] }"
       />
     </div>
   </div>

@@ -846,6 +846,13 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description 两个截止日期均设置时，研发截止不得晚于测试截止。更新时省略字段保留原值，传 null 或空字符串清空。 */
+        SprintDeadlineWrite: {
+            development_deadline?: string | "" | null;
+            testing_deadline?: string | "" | null;
+        } & {
+            [key: string]: unknown;
+        };
         WorklogCreate: {
             /** @description 手动指定工时日期；留空时按北京时间 11:00 分界自动计算。 */
             date?: string | "" | null;
@@ -906,6 +913,10 @@ export interface components {
             start_date?: string | null;
             /** Format: date */
             end_date?: string | null;
+            /** Format: date */
+            development_deadline?: string | null;
+            /** Format: date */
+            testing_deadline?: string | null;
             progress?: number;
             time_spent?: number;
         };
@@ -921,7 +932,14 @@ export interface components {
             /** Format: date */
             expected_delivery_date?: string | null;
         };
+        /** @enum {string|null} */
+        TaskType: "development" | "testing" | "other" | null;
         Issue: {
+            /** Format: date-time */
+            created_at?: string | null;
+            after_development_deadline?: boolean;
+            after_testing_deadline?: boolean;
+            task_type?: components["schemas"]["TaskType"];
             id: number;
             item_code?: string | null;
             title: string;
@@ -1776,9 +1794,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
+                "application/json": components["schemas"]["SprintDeadlineWrite"];
             };
         };
         responses: {
@@ -1808,13 +1824,21 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description 请求成功 */
+            /** @description 看板及其泳道任务 */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        swimlanes?: ({
+                            todo?: (components["schemas"]["Issue"] | components["schemas"]["Bug"])[];
+                            doing?: (components["schemas"]["Issue"] | components["schemas"]["Bug"])[];
+                            done?: (components["schemas"]["Issue"] | components["schemas"]["Bug"])[];
+                        } & {
+                            [key: string]: unknown;
+                        })[];
+                    } & {
                         [key: string]: unknown;
                     };
                 };
@@ -1978,21 +2002,29 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    /** @description 创建时省略为未分类；更新时省略保留原值，传 null 清回未分类。 */
+                    task_type?: components["schemas"]["TaskType"];
+                } & {
                     [key: string]: unknown;
                 };
             };
         };
         responses: {
-            /** @description 创建成功 */
+            /** @description 任务创建成功 */
             201: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["Issue"];
                 };
+            };
+            /** @description 任务入参无效 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -2112,9 +2144,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
+                "application/json": components["schemas"]["SprintDeadlineWrite"];
             };
         };
         responses: {
@@ -2128,6 +2158,13 @@ export interface operations {
                         [key: string]: unknown;
                     };
                 };
+            };
+            /** @description 保存期间截止日期已被其他人修改，请重新加载后再保存 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -2330,13 +2367,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description 请求成功 */
+            /** @description 任务详情 */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        issue?: components["schemas"]["Issue"];
+                    } & {
                         [key: string]: unknown;
                     };
                 };
@@ -2355,21 +2394,29 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    /** @description 创建时省略为未分类；更新时省略保留原值，传 null 清回未分类。 */
+                    task_type?: components["schemas"]["TaskType"];
+                } & {
                     [key: string]: unknown;
                 };
             };
         };
         responses: {
-            /** @description 请求成功 */
+            /** @description 任务更新成功 */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["Issue"];
                 };
+            };
+            /** @description 任务入参无效 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

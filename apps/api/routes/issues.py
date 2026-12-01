@@ -1,5 +1,7 @@
 """任务（Issue）相关 API：CRUD、工时、移动、分配迭代、用户搜索。"""
 
+from datetime import datetime
+
 from flask import Blueprint, request, jsonify
 from flask_login import current_user, login_required
 
@@ -9,6 +11,12 @@ from routes.input_utils import parse_nullable_int, parse_int, parse_float, parse
 from routes.item_codes import allocate_item_code
 
 bp = Blueprint('issues', __name__, url_prefix='/api')
+
+
+def _parse_task_type(value):
+    if value is not None and value not in ('development', 'testing', 'other'):
+        raise ValueError('任务类型必须是研发、测试、其他或未分类')
+    return value
 
 
 def _check_project_access(project):
@@ -40,6 +48,7 @@ def create_issue(project_id):
     if not data.get('title'):
         return jsonify({'error': '任务标题为必填项'}), 400
     try:
+        task_type = _parse_task_type(data.get('task_type'))
         priority = parse_int(data.get('priority'), 'priority', default=3)
         time_estimate = parse_float(data.get('time_estimate'), 'time_estimate', default=0)
         assignee_id = parse_nullable_int(data.get('assignee_id'), 'assignee_id')
@@ -63,7 +72,9 @@ def create_issue(project_id):
         project_id=project_id,
         sprint_id=sprint_id,
         requirement_id=requirement_id,
-        item_code=item_code
+        item_code=item_code,
+        created_at=datetime.utcnow(),
+        task_type=task_type,
     )
     db.session.add(issue)
     db.session.commit()
@@ -96,6 +107,11 @@ def update_issue(issue_id):
     if not _check_project_access(issue.project):
         return jsonify({'error': '无权访问'}), 403
     data = request.get_json()
+    if 'task_type' in data:
+        try:
+            issue.task_type = _parse_task_type(data['task_type'])
+        except ValueError as exc:
+            return jsonify({'error': str(exc)}), 400
     if 'title' in data:
         issue.title = data['title']
     if 'description' in data:

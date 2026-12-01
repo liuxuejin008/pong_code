@@ -173,7 +173,7 @@ describe('详情弹窗保存成功后的关闭行为', () => {
     apiMocks.getSprintRequirements.mockResolvedValue({ requirements: [] })
 
     apiMocks.updateRequirement.mockResolvedValue({})
-    apiMocks.updateIssue.mockResolvedValue({})
+    apiMocks.updateIssue.mockResolvedValue({ task_type: null })
     apiMocks.updateBug.mockResolvedValue({})
     apiMocks.updateSprint.mockResolvedValue({})
   })

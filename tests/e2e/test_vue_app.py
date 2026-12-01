@@ -1,6 +1,6 @@
 import re
 import unittest
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from uuid import uuid4
 
 from playwright.sync_api import expect, sync_playwright
@@ -342,6 +342,177 @@ class VueAppE2ETestCase(unittest.TestCase):
                 rf"{alternate_project['id']}/board$"
             )
         )
+
+    def test_board_shows_all_sprint_milestones(self):
+        organization, _, project, sprint = self._create_project_fixture()
+        board_url = (
+            f"{self.base_url}/organizations/{organization['id']}/projects/"
+            f"{project['id']}/board?sprint={sprint['id']}"
+        )
+        self.page.goto(board_url)
+        milestones = self.page.get_by_test_id("board-sprint-milestones")
+        expect(milestones).to_have_text(
+            re.compile(rf"^\s*创建：{sprint['start_date']}\s*→\s*研发：还未评估\s*→\s*测试：未设置\s*→\s*结束：{sprint['end_date']}\s*$")
+        )
+
+        development = (date.fromisoformat(sprint['start_date']) + timedelta(days=5)).isoformat()
+        testing = (date.fromisoformat(sprint['start_date']) + timedelta(days=10)).isoformat()
+        self._api("put", f"/api/sprints/{sprint['id']}", {
+            "development_deadline": development, "testing_deadline": testing,
+        })
+        self.page.get_by_test_id("board-refresh-button").click()
+        expect(milestones).to_have_text(
+            re.compile(rf"^\s*创建：{sprint['start_date']}\s*→\s*研发：{development}\s*→\s*测试：{testing}\s*→\s*结束：{sprint['end_date']}\s*$")
+        )
+
+    def test_board_task_types_and_deadline_reminders(self):
+        organization, _, project, sprint = self._create_project_fixture()
+        today = datetime.now(timezone(timedelta(hours=8))).date()
+        board_url = (
+            f"{self.base_url}/organizations/{organization['id']}/projects/"
+            f"{project['id']}/board?sprint={sprint['id']}"
+        )
+        sprint_url = f"/api/sprints/{sprint['id']}"
+        yesterday = (today - timedelta(days=1)).isoformat()
+        self._api("put", sprint_url, {
+            "development_deadline": (today - timedelta(days=2)).isoformat(), "testing_deadline": yesterday,
+        })
+        for endpoint, title in (("issues", "历史未分类任务"), ("bugs", "历史缺陷")):
+            self._api("post", f"/api/projects/{project['id']}/{endpoint}", {
+                "title": title, "sprint_id": sprint['id'], "description": title, "time_estimate": 10,
+            })
+        self.page.goto(board_url)
+        counts = self.page.get_by_test_id("board-overdue-task-counts")
+        expect(counts).to_have_count(0)
+
+        def card_for(title):
+            return self.page.get_by_test_id("board-item").filter(
+                has=self.page.get_by_role("heading", name=title, exact=True)
+            )
+
+        for kind, title in (("研发", "开发导出功能"), ("测试", "回归验证导出"), ("其他", "更新发布公告")):
+            self.page.get_by_role("button", name="新建任务", exact=True).click()
+            dialog = self.page.get_by_role("dialog", name="新建任务")
+            dialog.get_by_test_id("create-issue-title-input").fill(title)
+            submit = dialog.get_by_test_id("create-issue-submit-button")
+            if kind == "研发":
+                submit.click()
+                expect(self.page.get_by_text("请选择任务类型", exact=True).filter(visible=True).last).to_be_visible()
+                expect(dialog).to_be_visible()
+            dialog.get_by_test_id("create-issue-type-select").click()
+            self.page.get_by_role("option", name=kind, exact=True).click()
+            submit.click()
+            late = kind != "其他"
+            message = f"任务创建成功：{kind}后创建" if late else "任务创建成功"
+            tone = "warning" if late else "success"
+            expect(self.page.locator(f".el-message--{tone}").get_by_text(message, exact=True)).to_be_visible()
+            expect(dialog).to_be_hidden()
+            card = card_for(title)
+            expect(card.get_by_text(kind, exact=True)).to_be_visible()
+            if late:
+                expect(card.get_by_text(f"{kind}后创建", exact=True)).to_have_count(0)
+                expect(card.get_by_text(f"{kind}超期未完成", exact=True)).to_be_visible()
+            else:
+                expect(card).not_to_contain_text(re.compile(r"后创建|超期未完成"))
+        expect(counts).to_contain_text("研发超期未完成：1 项")
+        expect(counts).to_contain_text("测试超期未完成：1 项")
+        deadline = self.page.get_by_test_id("board-deadline")
+        expect(deadline).not_to_contain_text("逾期：")
+
+        development_card = card_for("开发导出功能")
+        development_card.get_by_test_id("board-item-move-button").click()
+        self.page.get_by_role("menuitem", name="移到已完成", exact=True).click()
+        expect(development_card).not_to_contain_text(re.compile(r"研发后创建|研发超期未完成"))
+        expect(counts).not_to_contain_text("研发超期未完成")
+        development_card.get_by_role("button", name="编辑工作项").click()
+        development_detail = self.page.get_by_role("dialog", name="任务详情")
+        expect(development_detail.get_by_text("研发后创建", exact=True)).to_be_visible()
+        development_detail.get_by_role("button", name="取消", exact=True).click()
+        expect(development_detail).to_be_hidden()
+
+        testing_card = card_for("回归验证导出")
+        self._api("put", sprint_url, {"status": "closed"})
+        self.page.get_by_test_id("board-refresh-button").click()
+        expect(self.page.get_by_test_id("board-sprint-status-trigger")).to_contain_text("已完成")
+        expect(counts).to_have_count(0)
+        expect(testing_card).not_to_contain_text(re.compile(r"测试后创建|测试超期未完成"))
+
+        self._api("put", sprint_url, {"status": "active", "testing_deadline": today.isoformat()})
+        self.page.get_by_test_id("board-refresh-button").click()
+        expect(testing_card).not_to_contain_text(re.compile(r"后创建|超期未完成"))
+        self._api("put", sprint_url, {"testing_deadline": yesterday})
+        self.page.get_by_test_id("board-refresh-button").click()
+        testing_card.get_by_role("button", name="编辑工作项").click()
+        detail = self.page.get_by_role("dialog", name="任务详情")
+        expect(detail.get_by_text("测试后创建", exact=True)).to_be_visible()
+        detail.get_by_test_id("edit-issue-type-select").click()
+        self.page.get_by_role("option", name="未分类", exact=True).click()
+        detail.get_by_test_id("edit-issue-save-button").click()
+        expect(testing_card.get_by_text("未分类", exact=True)).to_be_visible()
+        expect(testing_card).not_to_contain_text(re.compile(r"后创建|超期未完成"))
+        expect(counts).to_have_count(0)
+
+        self._api("put", sprint_url, {"development_deadline": None})
+        self.page.get_by_test_id("board-refresh-button").click()
+        expect(deadline).to_contain_text("迭代结束（研发截止未设置）")
+        expect(deadline).to_contain_text(f"{self.username}：10h")
+        expect(development_card).not_to_contain_text("研发后创建")
+
+    def test_board_rejects_unconfirmed_task_type_update(self):
+        organization, _, project, sprint = self._create_project_fixture()
+        issue = self._api("post", f"/api/projects/{project['id']}/issues", {
+            "title": "待补分类的旧任务", "sprint_id": sprint["id"],
+        })
+        issue_url = f"/api/issues/{issue['id']}"
+        old_issue = {key: value for key, value in issue.items() if key != "task_type"}
+        old_issue["after_development_deadline"] = True
+        updated_payloads = []
+
+        def old_issue_api(route):
+            if route.request.method == "PUT":
+                updated_payloads.append(route.request.post_data_json)
+                route.fulfill(status=200, json=old_issue)
+            else:
+                route.fulfill(status=200, json={"issue": old_issue, "work_logs": []})
+
+        self.page.route(f"**{issue_url}", old_issue_api)
+
+        def old_board_api(route):
+            response = route.fetch()
+            board = response.json()
+            board["swimlanes"][0]["todo"][0].update(old_issue)
+            board["swimlanes"][0]["todo"][0].pop("task_type")
+            route.fulfill(response=response, json=board)
+
+        board_api = f"**/api/projects/{project['id']}/board?*"
+        self.page.route(board_api, old_board_api)
+        board_url = (
+            f"{self.base_url}/organizations/{organization['id']}/projects/"
+            f"{project['id']}/board?sprint={sprint['id']}"
+        )
+        self.page.goto(board_url)
+        card = self.page.get_by_test_id("board-item").filter(has_text=issue["title"])
+        expect(card.get_by_text("未分类", exact=True)).to_be_visible()
+        card.get_by_role("button", name="编辑工作项").click()
+        detail = self.page.get_by_role("dialog", name="任务详情")
+        detail.get_by_test_id("edit-issue-type-select").click()
+        self.page.get_by_role("option", name="研发", exact=True).click()
+        detail.get_by_test_id("edit-issue-save-button").click()
+        expect(self.page.get_by_text("服务未确认任务分类，请刷新后重试", exact=True)).to_be_visible()
+        self.assertEqual(updated_payloads[0]["task_type"], "development")
+        expect(detail).to_be_visible()
+        expect(self.page.get_by_text("任务已更新", exact=True)).to_have_count(0)
+        expect(detail).not_to_contain_text("研发后创建")
+        expect(card).not_to_contain_text("研发后创建")
+
+        self.page.unroute(f"**{issue_url}", old_issue_api)
+        self.page.unroute(board_api, old_board_api)
+        detail.get_by_test_id("edit-issue-save-button").click()
+        expect(detail).to_be_hidden()
+        expect(card.get_by_text("研发", exact=True)).to_be_visible()
+        self.assertEqual(self._api("get", issue_url)["issue"]["task_type"], "development")
+        self.page.reload()
+        expect(card.get_by_text("研发", exact=True)).to_be_visible()
 
     def test_board_drag_card_moves_task_across_status(self):
         organization, _, project, sprint = self._create_project_fixture()

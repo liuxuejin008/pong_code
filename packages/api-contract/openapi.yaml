@@ -240,7 +240,12 @@ paths:
       - $ref: "#/components/parameters/ProjectId"
     post:
       operationId: createSprint
-      requestBody: *json-body
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SprintDeadlineWrite"
       responses: *created-response
   /api/projects/{projectId}/board:
     parameters:
@@ -251,7 +256,29 @@ paths:
           type: integer
     get:
       operationId: getBoard
-      responses: *json-response
+      responses:
+        "200":
+          description: 看板及其泳道任务
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                properties:
+                  swimlanes:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: true
+                      properties:
+                        todo: &board-items
+                          type: array
+                          items:
+                            anyOf:
+                              - $ref: "#/components/schemas/Issue"
+                              - $ref: "#/components/schemas/Bug"
+                        doing: *board-items
+                        done: *board-items
   /api/projects/{projectId}/requirements:
     parameters:
       - $ref: "#/components/parameters/ProjectId"
@@ -354,8 +381,26 @@ paths:
       - $ref: "#/components/parameters/ProjectId"
     post:
       operationId: createIssue
-      requestBody: *json-body
-      responses: *created-response
+      requestBody: &issue-write
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              properties:
+                task_type:
+                  description: 创建时省略为未分类；更新时省略保留原值，传 null 清回未分类。
+                  $ref: "#/components/schemas/TaskType"
+      responses:
+        "201":
+          description: 任务创建成功
+          content: &issue-response-content
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Issue"
+        "400": &invalid-issue
+          description: 任务入参无效
   /api/projects/{projectId}/bugs:
     parameters:
       - $ref: "#/components/parameters/ProjectId"
@@ -403,8 +448,16 @@ paths:
       responses: *json-response
     put:
       operationId: updateSprint
-      requestBody: *json-body
-      responses: *json-response
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SprintDeadlineWrite"
+      responses:
+        <<: *json-response
+        "409":
+          description: 保存期间截止日期已被其他人修改，请重新加载后再保存
     delete:
       operationId: deleteSprint
       responses: *json-response
@@ -480,11 +533,25 @@ paths:
       - $ref: "#/components/parameters/IssueId"
     get:
       operationId: getIssue
-      responses: *json-response
+      responses:
+        "200":
+          description: 任务详情
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                properties:
+                  issue:
+                    $ref: "#/components/schemas/Issue"
     put:
       operationId: updateIssue
-      requestBody: *json-body
-      responses: *json-response
+      requestBody: *issue-write
+      responses:
+        "200":
+          description: 任务更新成功
+          content: *issue-response-content
+        "400": *invalid-issue
     delete:
       operationId: deleteIssue
       responses: *json-response
@@ -702,6 +769,19 @@ components:
         type: string
 
   schemas:
+    SprintDeadlineWrite:
+      type: object
+      description: 两个截止日期均设置时，研发截止不得晚于测试截止。更新时省略字段保留原值，传 null 或空字符串清空。
+      additionalProperties: true
+      properties:
+        development_deadline: &optional-sprint-deadline
+          anyOf:
+            - type: string
+              format: date
+            - type: string
+              enum: [""]
+            - type: "null"
+        testing_deadline: *optional-sprint-deadline
     WorklogCreate:
       type: object
       required: [hours]
@@ -862,6 +942,12 @@ components:
             - string
             - "null"
           format: date
+        development_deadline:
+          type: [string, "null"]
+          format: date
+        testing_deadline:
+          type: [string, "null"]
+          format: date
         progress:
           type: number
         time_spent:
@@ -900,6 +986,9 @@ components:
             - string
             - "null"
           format: date
+    TaskType:
+      type: [string, "null"]
+      enum: [development, testing, other, null]
     Issue:
       type: object
       required:
@@ -909,6 +998,15 @@ components:
         - priority
         - project_id
       properties:
+        created_at:
+          type: [string, "null"]
+          format: date-time
+        after_development_deadline:
+          type: boolean
+        after_testing_deadline:
+          type: boolean
+        task_type:
+          $ref: "#/components/schemas/TaskType"
         id:
           type: integer
         item_code:

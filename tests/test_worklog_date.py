@@ -4,6 +4,8 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
+from flask import current_app
+from sqlalchemy import text
 
 
 @pytest.fixture
@@ -85,6 +87,134 @@ def test_manual_date_is_preserved(worklog_api):
         assert response.status_code == 201, response.get_json()
         assert response.get_json()['log']['date'] == '2026-10-15'
         assert model.query.get(response.get_json()['log']['id']).date == date(2026, 10, 15)
+
+
+def test_sprint_deadlines_and_issue_creation_time(worklog_api):
+    client, _ = worklog_api
+    models = importlib.import_module('models')
+    db = models.db
+    sprint = models.Sprint.query.first()
+    response = client.put(f'/api/sprints/{sprint.id}', json={
+        'development_deadline': '2026-11-01', 'testing_deadline': '2026-11-03',
+    })
+    assert response.status_code == 200
+    assert response.get_json()['development_deadline'] == '2026-11-01'
+    assert client.put(f'/api/sprints/{sprint.id}', json={'name': '更新'}).get_json()['testing_deadline'] == '2026-11-03'
+    assert client.put(f'/api/sprints/{sprint.id}', json={'development_deadline': '2026-11-04'}).status_code == 400
+    assert client.put(f'/api/sprints/{sprint.id}', json={'testing_deadline': 'invalid'}).status_code == 400
+
+    response = client.post(f'/api/projects/{sprint.project_id}/issues', json={
+        'title': '新任务', 'sprint_id': sprint.id, 'task_type': 'development',
+    })
+    assert response.status_code == 201
+    assert response.get_json()['created_at'] is not None
+    issue = models.Issue.query.get(response.get_json()['id'])
+    issue.created_at = datetime(2026, 11, 1, 15, 59)
+    assert issue.to_dict()['after_development_deadline'] is False
+    issue.created_at = datetime(2026, 11, 1, 16, 0)
+    db.session.commit()
+    board_url = f'/api/projects/{sprint.project_id}/board?sprint_id={sprint.id}'
+    assert client.get(board_url).get_json()['swimlanes'][0]['todo'][0]['after_development_deadline'] is True
+    assert client.put(f'/api/sprints/{sprint.id}', json={'development_deadline': '2026-11-02'}).status_code == 200
+    assert client.get(board_url).get_json()['swimlanes'][0]['todo'][0]['after_development_deadline'] is False
+    issue.created_at = None
+    assert issue.to_dict()['created_at'] is None
+    assert issue.to_dict()['after_development_deadline'] is False
+    assert client.put(f'/api/sprints/{sprint.id}', json={'development_deadline': None}).get_json()['development_deadline'] is None
+
+
+def test_issue_type_compatibility_and_testing_deadline(worklog_api):
+    client, _ = worklog_api
+    models = importlib.import_module('models')
+    sprint = models.Sprint.query.first()
+    payload = {'title': '兼容旧客户端', 'sprint_id': sprint.id}
+    create_url = f'/api/projects/{sprint.project_id}/issues'
+    assert client.post(create_url, json={**payload, 'task_type': []}).status_code == 400
+    response = client.post(create_url, json=payload)
+    assert response.status_code == 201
+    issue = response.get_json()
+    assert issue['task_type'] is None
+    assert not issue['after_development_deadline'] and not issue['after_testing_deadline']
+    url = f"/api/issues/{issue['id']}"
+    assert client.put(f'/api/sprints/{sprint.id}', json={
+        'development_deadline': '2026-11-01', 'testing_deadline': '2026-11-03',
+    }).status_code == 200
+    assert client.put(url, json={'task_type': 'testing'}).get_json()['task_type'] == 'testing'
+    assert client.put(url, json={'status': 'done'}).get_json()['task_type'] == 'testing'
+    assert client.put(url, json={'task_type': 'invalid', 'title': '不能修改'}).status_code == 400
+    assert client.get(url).get_json()['issue']['title'] == payload['title']
+
+    stored_issue = models.db.session.get(models.Issue, issue['id'])
+    for created_at, expected in ((datetime(2026, 11, 3, 15, 59), False), (datetime(2026, 11, 3, 16), True)):
+        stored_issue.created_at = created_at
+        models.db.session.commit()
+        current = client.get(url).get_json()['issue']
+        assert current['after_testing_deadline'] is expected
+        assert current['after_development_deadline'] is False
+
+    assert client.put(f'/api/sprints/{sprint.id}', json={'status': 'closed'}).status_code == 200
+    assert client.get(url).get_json()['issue']['after_testing_deadline'] is True
+    assert client.post(f'{url}/assign_sprint', json={'sprint_id': None}).status_code == 200
+    assert client.get(url).get_json()['issue']['after_testing_deadline'] is False
+    cleared = client.put(url, json={'task_type': None}).get_json()
+    assert cleared['task_type'] is None
+
+
+def test_concurrent_partial_deadline_updates_cannot_reverse_dates(worklog_api):
+    client, _ = worklog_api
+    models = importlib.import_module('models')
+    sprint = models.Sprint.query.first()
+    url = f'/api/sprints/{sprint.id}'
+    assert client.put(url, json={
+        'development_deadline': '2026-11-10', 'testing_deadline': '2026-11-20',
+    }).status_code == 200
+    routes = importlib.import_module('routes.sprints')
+    parse_date = routes.parse_date
+    app = current_app._get_current_object()
+
+    def parse_during_concurrent_edit(value, field_name):
+        if field_name == 'development_deadline':
+            with app.app_context():
+                assert client.put(url, json={'testing_deadline': '2026-11-12'}).status_code == 200
+        return parse_date(value, field_name)
+
+    with patch.object(routes, 'parse_date', side_effect=parse_during_concurrent_edit):
+        response = client.put(url, json={'development_deadline': '2026-11-15', 'name': '不能部分保存'})
+    assert response.status_code == 409
+    with app.app_context():
+        saved = client.get(url).get_json()['sprint']
+    assert (saved['development_deadline'], saved['testing_deadline'], saved['name']) == (
+        '2026-11-10', '2026-11-12', '迭代',
+    )
+
+
+def test_deadline_migration_handles_another_worker_adding_columns(worklog_api):
+    app_module = importlib.import_module('app')
+    db = app_module.db
+    with db.engine.begin() as connection:
+        connection.execute(text('ALTER TABLE sprint DROP COLUMN development_deadline'))
+        connection.execute(text('ALTER TABLE sprint DROP COLUMN testing_deadline'))
+        connection.execute(text('ALTER TABLE issue DROP COLUMN created_at'))
+        connection.execute(text('ALTER TABLE issue DROP COLUMN task_type'))
+
+    inspect = app_module.inspect
+    stale_inspector = inspect(db.engine)
+    get_columns = stale_inspector.get_columns
+
+    def get_columns_during_concurrent_upgrade(table):
+        columns = get_columns(table)
+        if table == 'sprint':
+            with db.engine.begin() as connection:
+                connection.execute(text('ALTER TABLE sprint ADD COLUMN development_deadline DATE'))
+        return columns
+
+    with patch.object(stale_inspector, 'get_columns', side_effect=get_columns_during_concurrent_upgrade):
+        with patch.object(app_module, 'inspect', side_effect=[stale_inspector, inspect(db.engine)]):
+            app_module.ensure_deadline_schema()
+    app_module.ensure_deadline_schema()
+    with db.engine.connect() as connection:
+        assert tuple(connection.execute(text('SELECT name, development_deadline, testing_deadline FROM sprint')).one()) == ('迭代', None, None)
+        assert tuple(connection.execute(text('SELECT title, created_at, task_type FROM issue')).one()) == ('任务', None, None)
 
 
 def test_invalid_manual_date_is_rejected(worklog_api):

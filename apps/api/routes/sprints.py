@@ -35,6 +35,22 @@ def _check_org_admin(org):
     ).first() is not None
 
 
+def _parse_sprint_deadlines(data, existing=None):
+    deadlines = {}
+    for field in ('development_deadline', 'testing_deadline'):
+        if field in data:
+            value = data[field]
+            if value is not None and not isinstance(value, str):
+                raise ValueError(f'{field} 日期格式错误，请使用 YYYY-MM-DD')
+            deadlines[field] = parse_date(value, field)
+    merged = {**(existing or {}), **deadlines}
+    development = merged.get('development_deadline')
+    testing = merged.get('testing_deadline')
+    if development and testing and development > testing:
+        raise ValueError('研发截止日期不能晚于测试截止日期')
+    return deadlines
+
+
 @bp.route('/projects/<int:project_id>/sprints', methods=['POST'])
 @login_required
 def create_sprint(project_id):
@@ -42,11 +58,14 @@ def create_sprint(project_id):
     project = Project.query.get_or_404(project_id)
     if not _check_project_access(project):
         return jsonify({'error': '无权访问'}), 403
+    if not isinstance(data, dict):
+        return jsonify({'error': '请求数据无效'}), 400
     try:
         start_date = parse_date(data.get('start_date'), 'start_date', required=True)
         end_date = parse_date(data.get('end_date'), 'end_date', required=True)
+        deadlines = _parse_sprint_deadlines(data)
         owner_id = parse_nullable_int(data.get('owner_id'), 'owner_id') or current_user.id
-    except ValueError as exc:
+    except (ValueError, TypeError) as exc:
         return jsonify({'error': str(exc)}), 400
     try:
         code_prefix = generate_sprint_code_prefix()
@@ -63,6 +82,7 @@ def create_sprint(project_id):
         owner_id=owner_id,
         code_prefix=code_prefix,
         next_item_number=1,
+        **deadlines,
     )
     db.session.add(sprint)
     db.session.commit()
@@ -90,31 +110,32 @@ def update_sprint(sprint_id):
     if not _check_project_access(sprint.project):
         return jsonify({'error': '无权访问'}), 403
     data = request.get_json()
-    if 'name' in data:
-        sprint.name = data['name']
-    if 'status' in data:
-        sprint.status = data['status']
-    if 'description' in data:
-        sprint.description = data['description']
-    if 'goal' in data:
-        sprint.goal = data['goal']
-    if 'category' in data:
-        sprint.category = data['category']
-    if 'owner_id' in data:
-        try:
-            sprint.owner_id = parse_nullable_int(data['owner_id'], 'owner_id')
-        except ValueError as exc:
-            return jsonify({'error': str(exc)}), 400
-    if 'start_date' in data:
-        try:
-            sprint.start_date = parse_date(data['start_date'], 'start_date')
-        except ValueError as exc:
-            return jsonify({'error': str(exc)}), 400
-    if 'end_date' in data:
-        try:
-            sprint.end_date = parse_date(data['end_date'], 'end_date')
-        except ValueError as exc:
-            return jsonify({'error': str(exc)}), 400
+    if not isinstance(data, dict):
+        return jsonify({'error': '请求数据无效'}), 400
+    existing = {
+        'development_deadline': sprint.development_deadline,
+        'testing_deadline': sprint.testing_deadline,
+    }
+    updates = {field: data[field] for field in ('name', 'status', 'description', 'goal', 'category') if field in data}
+    try:
+        deadlines = _parse_sprint_deadlines(data, existing) if existing.keys() & data.keys() else {}
+        if 'owner_id' in data:
+            updates['owner_id'] = parse_nullable_int(data['owner_id'], 'owner_id')
+        for field in ('start_date', 'end_date'):
+            if field in data:
+                updates[field] = parse_date(data[field], field)
+    except (ValueError, TypeError) as exc:
+        return jsonify({'error': str(exc)}), 400
+    if deadlines:
+        matched = Sprint.query.filter_by(id=sprint_id, **existing).update(
+            {**updates, **deadlines}, synchronize_session=False,
+        )
+        if not matched:
+            db.session.rollback()
+            return jsonify({'error': '截止日期已被其他人修改，请重新加载后再保存'}), 409
+    else:
+        for field, value in updates.items():
+            setattr(sprint, field, value)
     db.session.commit()
     return jsonify(sprint.to_dict())
 

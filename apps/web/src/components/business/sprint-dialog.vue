@@ -22,6 +22,8 @@ const form = reactive({
   name: '',
   start_date: '',
   end_date: '',
+  development_deadline: '',
+  testing_deadline: '',
   category: '',
   owner_id: undefined as number | undefined,
   description: '',
@@ -38,6 +40,8 @@ watch(() => props.modelValue, (open) => {
     name: '',
     start_date: start.toISOString().slice(0, 10),
     end_date: end.toISOString().slice(0, 10),
+    development_deadline: '',
+    testing_deadline: '',
     category: '',
     owner_id: undefined,
     description: '',
@@ -48,6 +52,10 @@ watch(() => props.modelValue, (open) => {
 async function submit() {
   if (!form.name.trim() || !form.start_date || !form.end_date) {
     ElMessage.warning('请填写迭代名称和日期')
+    return
+  }
+  if (form.development_deadline && form.testing_deadline && form.development_deadline > form.testing_deadline) {
+    ElMessage.warning('研发截止日期不能晚于测试截止日期')
     return
   }
   submitting.value = true
@@ -88,6 +96,12 @@ async function submit() {
         </el-form-item>
         <el-form-item label="结束日期" required>
           <el-date-picker v-model="form.end_date" data-testid="create-sprint-end-date-input" type="date" value-format="YYYY-MM-DD" class="w-full" />
+        </el-form-item>
+        <el-form-item label="研发截止日期">
+          <el-date-picker v-model="form.development_deadline" type="date" value-format="YYYY-MM-DD" class="w-full" />
+        </el-form-item>
+        <el-form-item label="测试截止日期">
+          <el-date-picker v-model="form.testing_deadline" type="date" value-format="YYYY-MM-DD" class="w-full" />
         </el-form-item>
         <el-form-item label="类别">
           <el-input v-model="form.category" placeholder="产品迭代、技术迭代" />

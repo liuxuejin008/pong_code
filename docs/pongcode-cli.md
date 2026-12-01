@@ -1,8 +1,10 @@
 # PongCode CLI 使用指南
 
-本文档介绍 `pongcode` 命令行工具的安装、授权、上下文配置、需求管理和任务管理。
+本文档介绍 `pongcode` 命令行工具的安装、授权、上下文配置，以及迭代、需求、任务和看板的用法。
 
 当前发布版本：`v0.1.1`。
+
+本文的迭代截止日期和任务分类示例以当前仓库源码为准。若已安装的版本不识别相关命令或参数，可在仓库根目录运行 `pnpm build:cli`，使用 `bin/pongcode`，并连接支持这些字段的服务端。
 
 ## 1. 安装与升级
 
@@ -165,7 +167,7 @@ pongcode project list
 pongcode project list --org-id 1
 ```
 
-### 迭代
+### 查询迭代
 
 ```bash
 pongcode sprint list --project-id 1
@@ -176,6 +178,27 @@ pongcode sprint list --project-id 1
 ```bash
 pongcode sprint list
 ```
+
+列表显示开始、研发截止、测试截止和结束日期。未设置研发截止时显示「还未评估」，未设置测试截止时显示「未设置」。
+
+### 创建迭代
+
+```bash
+pongcode sprint create --project-id 1 --name "登录迭代" \
+  --start-date 2026-11-24 --development-deadline 2026-11-26 \
+  --testing-deadline 2026-11-28 --end-date 2026-12-09
+```
+
+| 参数 | 必填 | 说明 |
+| --- | --- | --- |
+| `--project-id`（`-p`） | 可选 | 不传时使用本地上下文中的项目 |
+| `--name` | 必填 | 迭代名称 |
+| `--start-date` | 必填 | 开始日期 |
+| `--development-deadline` | 可选 | 研发截止日期 |
+| `--testing-deadline` | 可选 | 测试截止日期 |
+| `--end-date` | 必填 | 结束日期 |
+
+日期格式为 `YYYY-MM-DD`。开始不能晚于结束，研发截止不能晚于测试截止。创建成功后会返回迭代 ID，可用于 `task create --sprint-id`、`task list --sprint-id` 或 `board show --sprint-id`。
 
 ## 5. 需求管理
 
@@ -319,6 +342,13 @@ pongcode task list --status doing
 pongcode task list --status done
 ```
 
+也可按 `development`（研发）、`testing`（测试）、`other`（其他）或 `unclassified`（未分类）过滤，支持与状态一起使用：
+
+```bash
+pongcode task list --type testing --status doing
+pongcode task list --type unclassified
+```
+
 查看任务详情：
 
 ```bash
@@ -337,6 +367,14 @@ pongcode task create \
 ```
 
 `--requirement-id` 是可选参数。不传时，任务不会关联需求，看板中会进入未关联需求泳道。
+
+不传 `--type` 时创建研发任务（`development`），也可显式指定测试（`testing`）或其他（`other`）：
+
+```bash
+pongcode task create --title "验证登录流程" --type testing
+```
+
+若研发或测试任务在对应截止日期过后创建，创建结果和任务详情会显示「研发后创建」或「测试后创建」。`unclassified` 只用于列表筛选；要清空任务分类，请使用 `task update --clear-type`。
 
 如果不传项目 ID，会使用本地上下文；如果不传迭代 ID，会尝试使用本地上下文中的迭代，否则使用项目当前活跃迭代。
 
@@ -372,6 +410,15 @@ pongcode task update 10 --clear-requirement
 pongcode task update 10 --assignee-id 2
 pongcode task update 10 --clear-assignee
 ```
+
+修改或清空任务分类：
+
+```bash
+pongcode task update 10 --type testing
+pongcode task update 10 --clear-type
+```
+
+两项参数不能同时使用，都不传则保留原分类。更新后可用 `pongcode task show 10` 核对保存结果。
 
 ### 移动任务状态
 
@@ -409,7 +456,16 @@ pongcode board show
 pongcode board show --project-id 1 --sprint-id 1
 ```
 
-看板输出是只读表格，包含需求泳道、任务、缺陷、状态和负责人。
+看板按开始 → 研发 → 测试 → 结束展示四个日期，并区分任务和缺陷。`board show` 与 `task list` 都有「任务分类」和「超期提醒」两列，提醒按北京时间判断：
+
+| 场景 | 超期提醒 |
+| --- | --- |
+| 待办或进行中的研发任务，已过研发截止日 | 研发超期未完成 |
+| 待办或进行中的测试任务，已过测试截止日 | 测试超期未完成 |
+| 截止当天、未设置对应截止日、迭代已关闭 | 无 |
+| 已完成任务、其他任务、未分类任务、缺陷 | 无 |
+
+「超期未完成」描述任务当前状态，每条任务最多显示一条；「后创建」描述任务创建时间，只在创建结果和详情中显示，不叠加到任务列表或看板中。
 
 ## 8. 全局参数与环境变量
 
@@ -444,6 +500,10 @@ pongcode --config "$HOME/.pongcode-test.json" auth status
 | `PONGCODE_DOWNLOAD_BASE_URL` | 自定义下载地址，通常不需要设置 |
 
 ## 9. 常见问题
+
+### 提示服务端未确认分类或迭代日期
+
+CLI 不会把未确认的字段当成保存成功。先用 `task show <任务ID>` 或 `sprint list --project-id <项目ID>` 核对实际结果，再确认服务端版本是否支持相应字段。创建请求可能已生成记录，不要直接重复执行创建命令。
 
 ### 提示未配置 CLI Token
 

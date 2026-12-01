@@ -4,10 +4,12 @@ PongCode 应用入口。
 """
 
 import os
+import sqlite3
 
 from flask import Flask, abort, jsonify, send_from_directory
 from sqlalchemy import inspect
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 
 from extensions import db, login_manager, mail
 
@@ -100,6 +102,35 @@ def ensure_item_code_schema():
                 changed = True
     if changed:
         db.session.commit()
+
+
+def ensure_deadline_schema():
+    """补齐截止日期、任务创建时间与任务类型，不填充历史数据。"""
+    inspector = inspect(db.engine)
+    tables = set(inspector.get_table_names())
+    additions = {
+        'sprint': (('development_deadline', 'DATE'), ('testing_deadline', 'DATE')),
+        'issue': (('created_at', 'DATETIME'), ('task_type', 'VARCHAR(11)')),
+    }
+    for table, columns in additions.items():
+        if table not in tables:
+            continue
+        existing = {column['name'] for column in inspector.get_columns(table)}
+        for name, column_type in columns:
+            if name in existing:
+                continue
+            try:
+                with db.engine.begin() as connection:
+                    connection.execute(text(f'ALTER TABLE {table} ADD COLUMN {name} {column_type}'))
+            except DBAPIError as exc:
+                duplicate_column = (
+                    (db.engine.dialect.name == 'mysql' and exc.orig.args[:1] == (1060,))
+                    or (isinstance(exc.orig, sqlite3.OperationalError) and str(exc.orig) == f'duplicate column name: {name}')
+                )
+                if not duplicate_column or not any(
+                    column['name'] == name for column in inspect(db.engine).get_columns(table)
+                ):
+                    raise
 
 
 def ensure_bug_dict_schema():
@@ -304,6 +335,7 @@ def create_app():
         ensure_project_team_schema()
         ensure_feishu_bot_schema()
         ensure_item_code_schema()
+        ensure_deadline_schema()
         ensure_bug_dict_schema()
         ensure_issue_time_estimate_schema()
         ensure_cli_token_schema()

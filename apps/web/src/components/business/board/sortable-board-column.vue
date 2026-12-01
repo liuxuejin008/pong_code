@@ -6,6 +6,7 @@ import type { BoardItem, Bug } from '@/api/types'
 import { getUserAvatarStyle } from '@/shared/avatar-color'
 import { bugStatusLabels, bugStatusOptions } from '@/shared/bug'
 import { bugStatusBucket } from '@/shared/board'
+import { taskTypeLabels } from '@/shared/issue'
 import { statusColor } from '@/shared/status'
 import BoardTimeDropdown from './board-time-dropdown.vue'
 
@@ -20,6 +21,7 @@ const props = defineProps<{
   laneId: string
   laneOptions: BoardLaneOption[]
   items: BoardItem[]
+  overdueTaskIds?: ReadonlySet<number>
   /** 打开「隐藏已完成」瞬间被藏起的数量；之后新拖入的不计入。 */
   hiddenCount?: number
 }>()
@@ -277,6 +279,14 @@ const statusOptions: Array<{ label: string; value: BoardStatus }> = [
       <h4 class="m-0 min-w-0 text-[14px] leading-[1.6] font-normal break-words text-[var(--pc-text)]" style="overflow-wrap: anywhere">
         {{ item.title }}
       </h4>
+      <div v-if="item.item_type === 'task'" class="flex flex-wrap items-center gap-1.5">
+        <el-tag type="info" size="small">
+          {{ item.task_type ? taskTypeLabels[item.task_type] : '未分类' }}
+        </el-tag>
+        <el-tag v-if="item.task_type && overdueTaskIds?.has(item.id)" type="danger" size="small">
+          {{ taskTypeLabels[item.task_type] }}超期未完成
+        </el-tag>
+      </div>
 
       <footer class="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-2 border-t border-[var(--pc-border-soft)] pt-3 text-[13px] leading-none text-[var(--pc-text-secondary)]">
         <span
