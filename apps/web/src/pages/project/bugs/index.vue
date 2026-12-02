@@ -19,6 +19,7 @@ import { getUserAvatarStyle } from '@/shared/avatar-color'
 import { bugDictLabel, bugPlatformLabels, bugPriorityLabels, bugStatusLabels, bugStatusOptions, bugTypeLabels } from '@/shared/bug'
 import { markdownToPlainText } from '@/shared/markdown'
 import { statusColor } from '@/shared/status'
+import { useBugView } from '@/shared/use-bug-view'
 import { useProjectContext } from '@/shared/use-project-context'
 
 interface BugStats {
@@ -43,10 +44,9 @@ const filters = reactive({
   assignee_id: '' as number | 'unassigned' | '',
 })
 const createOpen = ref(false)
-const viewOpen = ref(false)
+const { selectedBugId, viewOpen } = useBugView()
 const detailOpen = ref(false)
 const detailTab = ref<'detail' | 'evidence' | 'time'>('detail')
-const selectedBugId = ref<number | null>(null)
 const hasFilters = computed(() => Boolean(filters.search || filters.status || filters.severity || filters.assignee_id))
 
 async function load() {
@@ -370,6 +370,7 @@ onMounted(load)
     <BugViewDialog
       v-model="viewOpen"
       :bug-id="selectedBugId"
+      :project-id="projectId"
       @edit="editBugFromView"
     />
     <BugDetailDialog
