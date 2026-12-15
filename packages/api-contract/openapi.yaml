@@ -392,6 +392,8 @@ paths:
                 task_type:
                   description: 创建时省略为未分类；更新时省略保留原值，传 null 清回未分类。
                   $ref: "#/components/schemas/TaskType"
+                requirement_id:
+                  description: 更新时若目标需求关联了迭代，任务的 sprint_id 会同步为该需求的迭代。
       responses:
         "201":
           description: 任务创建成功

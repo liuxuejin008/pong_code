@@ -6,7 +6,7 @@ from flask import Blueprint, request, jsonify
 from flask_login import current_user, login_required
 
 from extensions import db
-from models import User, Issue, Project, Sprint, WorkLog, organization_members
+from models import User, Issue, Project, Requirement, Sprint, WorkLog, organization_members
 from routes.input_utils import parse_nullable_int, parse_int, parse_float, parse_worklog_date
 from routes.item_codes import allocate_item_code
 
@@ -130,9 +130,15 @@ def update_issue(issue_id):
         issue.status = data['status']
     if 'requirement_id' in data:
         try:
-            issue.requirement_id = parse_nullable_int(data['requirement_id'], 'requirement_id')
+            requirement_id = parse_nullable_int(data['requirement_id'], 'requirement_id')
         except ValueError as exc:
             return jsonify({'error': str(exc)}), 400
+        # 修改关联需求时同步任务所属迭代，避免任务仍挂在旧迭代、目标迭代看板看不到。
+        if requirement_id is not None:
+            requirement = Requirement.query.get(requirement_id)
+            if requirement is not None and requirement.sprint_id:
+                issue.sprint_id = requirement.sprint_id
+        issue.requirement_id = requirement_id
     if 'assignee_id' in data:
         try:
             issue.assignee_id = parse_nullable_int(data['assignee_id'], 'assignee_id')
